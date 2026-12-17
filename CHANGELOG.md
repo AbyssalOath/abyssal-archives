@@ -16,6 +16,8 @@ Notable changes to this project, newest first.
 
 ### Changed
 
+- Updated the bundled MariaDB (11.8.9 to 11.8.10, with crash recovery fixes)
+  and Caddy (2.11.7 to 2.11.8, with security fixes).
 - Replaced the unmaintained `chrono` library with `time`. Dates look and are
   entered the same. A file in the incoming folder with an impossible
   modification date shows "unknown".
@@ -27,6 +29,9 @@ Notable changes to this project, newest first.
 
 ### Fixed
 
+- `scripts/backup.sh` works again when run as a normal user. It stopped with
+  "Permission denied" before saving anything, because only the app may enter
+  the storage folder.
 - Creating a new release no longer breaks the "latest" links. `/latest`, the
   "Latest" badge and the home page skip a release until it has files.
 - Changing the R2 bucket no longer breaks downloads. Before, they were

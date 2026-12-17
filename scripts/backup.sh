@@ -23,14 +23,15 @@ fi
 
 out_dir="${BACKUP_DIR:-./backups}"
 mkdir -p "$out_dir"
-out_abs="$(cd "$out_dir" && pwd)"
+out_abs="$(cd "$out_dir" && pwd -P)"
 
 # Never inside the served storage, the incoming folder or the data tree.
 for forbidden in "$(env_get STORAGE_HOST_PATH)" "$(env_get INCOMING_HOST_PATH)" ./data; do
         if [ -z "$forbidden" ] || [ ! -d "$forbidden" ]; then
                 continue
         fi
-        f_abs="$(cd "$forbidden" && pwd)"
+        # Not cd: only the container user may enter the storage folder.
+        f_abs="$(realpath "$forbidden")"
         case "$out_abs/" in
         "$f_abs"/*)
                 echo "Refusing to write backups inside ${forbidden} (${f_abs}). Set BACKUP_DIR elsewhere."

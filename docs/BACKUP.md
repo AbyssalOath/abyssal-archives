@@ -56,7 +56,7 @@ sudo rsync -a backup-host:/backups/<site>/storage/ ./data/storage/
 sudo chown -R 10001:10001 ./data/storage
 
 # 3. start the database only, load the dump, then everything
-docker compose up -d mariadb
+docker compose up -d --wait mariadb
 docker compose exec -T mariadb sh -c \
   'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot "$MARIADB_DATABASE"' < db-<time>.sql
 ./install.sh                                # asks nothing; rebuilds and starts
