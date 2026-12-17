@@ -47,6 +47,8 @@ struct StorageTemplate {
     uploaded_files: usize,
     uploaded_size: String,
     failed_files: usize,
+    /// (key, error): copies that should be gone but could not be deleted.
+    undeleted: Vec<(String, String)>,
     running: bool,
     current: String,
     last_finished: String,
@@ -102,6 +104,7 @@ async fn render_storage(st: &AppState, admin: &AdminUser, x: Extra) -> Result<Re
         uploaded_files: uploaded.len(),
         uploaded_size: human_size(uploaded.iter().map(|o| o.size_bytes as u64).sum()),
         failed_files: have.iter().filter(|o| o.status == "failed").count(),
+        undeleted: queries::r2_failed_deletions(&st.db, &saved.target()).await?,
         running: status.running,
         current: status.current.unwrap_or_default(),
         last_finished: status
@@ -327,9 +330,9 @@ async fn storage_remove(
     let key = st.config.security.totp_key.unwrap_or([0; 32]);
     r2::save(&st.db, &key, &empty).await?;
     st.set_r2(empty);
-    sqlx::query("DELETE FROM r2_objects")
-        .execute(&st.db)
-        .await?;
+    for sql in ["DELETE FROM r2_objects", "DELETE FROM r2_deletions"] {
+        sqlx::query(sql).execute(&st.db).await?;
+    }
     audit(&st, &admin, "r2-remove", "download storage", None).await;
     Ok(Redirect::to("/admin/storage?msg=removed").into_response())
 }

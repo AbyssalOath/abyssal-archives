@@ -33,3 +33,8 @@ Notable changes to this project, newest first.
 - "Recompute hashes" no longer deletes a file's copy on R2 to upload it again.
   If the server's own file turns out to be damaged, the copy is kept and the
   error message says where it is. Before, that good copy was deleted too.
+- Renaming a project or version no longer leaves old copies public on R2 when
+  an upload or deletion fails. Deletions are now retried until they work, and
+  the Storage page lists those still waiting. This adds a database migration.
+- Two releases that trade names no longer lose an R2 copy, which broke the
+  download link.

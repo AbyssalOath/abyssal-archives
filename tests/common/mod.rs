@@ -187,7 +187,7 @@ pub async fn reset_db(url: &str) {
         .expect("connect TEST_DATABASE_URL");
     sqlx::raw_sql(
         "SET FOREIGN_KEY_CHECKS = 0; \
-         DROP TABLE IF EXISTS r2_objects, audit_log, import_items, import_batches, limit_requests, user_recovery_codes, file_mirrors, files, releases, projects, sessions, users, site_settings, _sqlx_migrations; \
+         DROP TABLE IF EXISTS r2_deletions, r2_objects, audit_log, import_items, import_batches, limit_requests, user_recovery_codes, file_mirrors, files, releases, projects, sessions, users, site_settings, _sqlx_migrations; \
          SET FOREIGN_KEY_CHECKS = 1;",
     )
     .execute(&pool)

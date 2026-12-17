@@ -1511,7 +1511,27 @@ pub async fn r2_object(db: &MySqlPool, target: &str, file_id: i64) -> Result<Opt
     .await
 }
 
-/// Records an upload result (insert or replace).
+/// Before an upload to `key`: whatever is there stops counting as another
+/// file's copy (two releases can trade names), and the key is listed for
+/// deletion until `r2_record` confirms the upload.
+pub async fn r2_claim(db: &MySqlPool, target: &str, file_id: i64, key: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM r2_objects WHERE target = ? AND object_key = ? AND file_id <> ?")
+        .bind(target)
+        .bind(key)
+        .bind(file_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT IGNORE INTO r2_deletions (target, object_key) VALUES (?, ?)")
+        .bind(target)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Records an upload result (insert or replace). The file's copy under an
+/// earlier key is listed for deletion.
 pub async fn r2_record(
     db: &MySqlPool,
     target: &str,
@@ -1522,6 +1542,17 @@ pub async fn r2_record(
     error: Option<&str>,
 ) -> Result<()> {
     let error = error.map(|e| e.chars().take(500).collect::<String>());
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "INSERT IGNORE INTO r2_deletions (target, object_key) \
+         SELECT target, object_key FROM r2_objects \
+         WHERE file_id = ? AND status = 'uploaded' AND NOT (target = ? AND object_key = ?)",
+    )
+    .bind(file_id)
+    .bind(target)
+    .bind(key)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO r2_objects (file_id, target, object_key, size_bytes, status, error) VALUES (?, ?, ?, ?, ?, ?) \
          ON DUPLICATE KEY UPDATE target = VALUES(target), object_key = VALUES(object_key), size_bytes = VALUES(size_bytes), \
@@ -1533,17 +1564,76 @@ pub async fn r2_record(
     .bind(size)
     .bind(status)
     .bind(error)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    if status == "uploaded" {
+        r2_deleted(&mut *tx, target, key).await?;
+    }
+    tx.commit().await
 }
 
-pub async fn r2_forget(db: &MySqlPool, file_id: i64) -> Result<()> {
+/// The file is gone or no longer public: its copy is listed for deletion.
+pub async fn r2_discard(db: &MySqlPool, file_id: i64) -> Result<()> {
+    let mut tx = db.begin().await?;
+    sqlx::query(
+        "INSERT IGNORE INTO r2_deletions (target, object_key) \
+         SELECT target, object_key FROM r2_objects WHERE file_id = ? AND status = 'uploaded'",
+    )
+    .bind(file_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM r2_objects WHERE file_id = ?")
         .bind(file_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Keys listed for deletion in one bucket, and whether a file's copy is
+/// there after all (then only the listing is wrong).
+pub async fn r2_deletions(db: &MySqlPool, target: &str) -> Result<Vec<(String, bool)>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT d.object_key, EXISTS (SELECT 1 FROM r2_objects o WHERE o.target = d.target \
+         AND o.object_key = d.object_key AND o.status = 'uploaded') \
+         FROM r2_deletions d WHERE d.target = ? ORDER BY d.object_key",
+    )
+    .bind(target)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(k, live)| (k, live != 0)).collect())
+}
+
+/// Takes a key off the deletion list.
+pub async fn r2_deleted(db: impl MySqlExecutor<'_>, target: &str, key: &str) -> Result<()> {
+    sqlx::query("DELETE FROM r2_deletions WHERE target = ? AND object_key = ?")
+        .bind(target)
+        .bind(key)
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// Keeps the key listed, with the reason the deletion failed.
+pub async fn r2_delete_failed(db: &MySqlPool, target: &str, key: &str, error: &str) -> Result<()> {
+    let error: String = error.chars().take(500).collect();
+    sqlx::query("UPDATE r2_deletions SET error = ? WHERE target = ? AND object_key = ?")
+        .bind(error)
+        .bind(target)
+        .bind(key)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// (key, error) of the deletions that failed so far (admin status page).
+pub async fn r2_failed_deletions(db: &MySqlPool, target: &str) -> Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT object_key, error FROM r2_deletions \
+         WHERE target = ? AND error IS NOT NULL ORDER BY object_key",
+    )
+    .bind(target)
+    .fetch_all(db)
+    .await
 }
 
 /// Failed uploads with the file's place, newest first (admin status page).

@@ -758,27 +758,13 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
 
     // 1. Objects whose file is gone or no longer published. Not those of a
     //    file being rehashed or found damaged: the copy may be the only good
-    //    one left. Keys still used by another uploaded file (deleted and
-    //    re-imported at the same path) are left alone.
-    let live_keys: HashSet<String> = have
-        .iter()
-        .filter(|o| public_ids.contains(&o.file_id))
-        .map(|o| o.object_key.clone())
-        .collect();
-    let mut removed = 0;
+    //    one left.
     for o in have.iter().filter(|o| !public_ids.contains(&o.file_id)) {
-        if !live_keys.contains(&o.object_key)
-            && o.status == "uploaded"
-            && let Err(e) = client.delete_object(&o.object_key).await
-        {
-            tracing::warn!(key = %o.object_key, error = %e, "R2 delete failed; retrying later");
-            continue;
-        }
-        queries::r2_forget(&st.db, o.file_id)
+        queries::r2_discard(&st.db, o.file_id)
             .await
             .map_err(db_err)?;
-        removed += 1;
     }
+    let mut removed = delete_listed(st, &client, &target).await?;
 
     if !s.sync {
         return Ok(format!("{removed} removed; uploads are off"));
@@ -828,6 +814,9 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
                     .map_err(|e| e.to_string())
             }
         };
+        queries::r2_claim(&st.db, &target, w.id, &key)
+            .await
+            .map_err(db_err)?;
         match client
             .put_object(&key, w.size_bytes as u64, &w.sha256, &w.filename, open)
             .await
@@ -836,14 +825,6 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
                 queries::r2_record(&st.db, &target, w.id, &key, w.size_bytes, "uploaded", None)
                     .await
                     .map_err(db_err)?;
-                // A renamed project/version: drop the copy under the old key.
-                if let Some(o) = old
-                    && o.object_key != key
-                    && o.status == "uploaded"
-                    && let Err(e) = client.delete_object(&o.object_key).await
-                {
-                    tracing::warn!(key = %o.object_key, error = %e, "could not delete an old R2 key");
-                }
                 tracing::info!(file_id = w.id, key = %key, "uploaded to R2");
                 uploaded += 1;
             }
@@ -864,9 +845,39 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
             }
         }
     }
+    // 3. Old keys of renamed files, and whatever a failed upload left.
+    if uploaded + failed > 0 {
+        removed += delete_listed(st, &client, &target).await?;
+    }
     Ok(format!(
         "{uploaded} uploaded, {failed} failed, {removed} removed"
     ))
+}
+
+/// Deletes the objects listed in r2_deletions. Those that cannot be deleted
+/// now stay listed for the next pass. Returns how many are gone.
+async fn delete_listed(st: &AppState, client: &Client, target: &str) -> Result<usize, String> {
+    let db_err = |e: sqlx::Error| e.to_string();
+    let mut removed = 0;
+    for (key, live) in queries::r2_deletions(&st.db, target)
+        .await
+        .map_err(db_err)?
+    {
+        if !live {
+            if let Err(e) = client.delete_object(&key).await {
+                tracing::warn!(key = %key, error = %e, "R2 delete failed; retrying later");
+                queries::r2_delete_failed(&st.db, target, &key, &e)
+                    .await
+                    .map_err(db_err)?;
+                continue;
+            }
+            removed += 1;
+        }
+        queries::r2_deleted(&st.db, target, &key)
+            .await
+            .map_err(db_err)?;
+    }
+    Ok(removed)
 }
 
 /// Where a download should go: the R2 copy's URL when serving from R2 is on

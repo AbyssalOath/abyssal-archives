@@ -30,6 +30,9 @@ struct Inner {
     puts: Vec<String>,
     /// Uploads wait while this is set.
     hold: bool,
+    /// Uploads are stored but answered with an error (a lost answer).
+    lose_put_answers: bool,
+    refuse_deletes: bool,
 }
 
 impl FakeS3 {
@@ -41,6 +44,22 @@ impl FakeS3 {
     }
     fn hold(&self, on: bool) {
         self.0.lock().unwrap().hold = on;
+    }
+    fn lose_put_answers(&self, on: bool) {
+        self.0.lock().unwrap().lose_put_answers = on;
+    }
+    fn refuse_deletes(&self, on: bool) {
+        self.0.lock().unwrap().refuse_deletes = on;
+    }
+    /// Objects whose name starts with `prefix`, as (name, content).
+    fn list(&self, prefix: &str) -> Vec<(String, String)> {
+        let inner = self.0.lock().unwrap();
+        inner
+            .objects
+            .iter()
+            .filter(|(k, _)| k.starts_with(prefix))
+            .map(|(k, v)| (k.clone(), String::from_utf8_lossy(v).into_owned()))
+            .collect()
     }
 }
 
@@ -55,10 +74,17 @@ async fn s3(State(fake): State<FakeS3>, req: Request) -> StatusCode {
             }
             let mut inner = fake.0.lock().unwrap();
             inner.objects.insert(object, data.to_vec());
+            if inner.lose_put_answers {
+                return StatusCode::INTERNAL_SERVER_ERROR;
+            }
             StatusCode::OK
         }
         Method::DELETE => {
-            fake.0.lock().unwrap().objects.remove(&object);
+            let mut inner = fake.0.lock().unwrap();
+            if inner.refuse_deletes {
+                return StatusCode::INTERNAL_SERVER_ERROR;
+            }
+            inner.objects.remove(&object);
             StatusCode::NO_CONTENT
         }
         _ => StatusCode::METHOD_NOT_ALLOWED,
@@ -356,4 +382,131 @@ async fn sync_job(fake: FakeS3) {
         !fake.has("bucket-a/demo/v1/one.iso") && !fake.has("bucket-a/demo/v1/two.iso")
     })
     .await;
+
+    renames(&mut c, &mut anon, &csrf, &state, &fake).await;
+}
+
+/// No copy may stay public under a name the site no longer uses.
+async fn renames(c: &mut Client, anon: &mut Client, csrf: &str, state: &AppState, fake: &FakeS3) {
+    c.post_form(
+        "/admin/projects",
+        &[("csrf", csrf), ("name", "Ren"), ("slug", "ren")],
+    )
+    .await;
+    let project: i64 = sqlx::query_scalar("SELECT id FROM projects WHERE slug = 'ren'")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    let mut releases = Vec::new();
+    for (version, data) in [("v1", b"first"), ("v2", b"other")] {
+        c.post_form(
+            &format!("/admin/projects/{project}/releases"),
+            &[("csrf", csrf), ("version", version)],
+        )
+        .await;
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM releases WHERE project_id = ? AND version = ?")
+                .bind(project)
+                .bind(version)
+                .fetch_one(&state.db)
+                .await
+                .unwrap();
+        let r = c
+            .post_multipart(&format!("/admin/releases/{id}/upload"), csrf, "f.iso", data)
+            .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER);
+        releases.push(id);
+    }
+    let copies = |names: &[(&str, &str)]| -> Vec<(String, String)> {
+        names
+            .iter()
+            .map(|(v, data)| (format!("bucket-a/ren/{v}/f.iso"), data.to_string()))
+            .collect()
+    };
+    sync(c, csrf, state).await;
+    assert_eq!(
+        fake.list("bucket-a/"),
+        copies(&[("v1", "first"), ("v2", "other")])
+    );
+
+    // ---- the old copy cannot be deleted at first: shown, and retried
+    fake.refuse_deletes(true);
+    rename(c, csrf, releases[0], "v1.1").await;
+    sync(c, csrf, state).await;
+    assert_eq!(
+        redirect(anon, "/p/ren/v1.1/f.iso").await,
+        "https://a.example.com/ren/v1.1/f.iso"
+    );
+    assert!(fake.has("bucket-a/ren/v1/f.iso"), "refused");
+    let waiting = "waiting to be deleted";
+    assert!(c.get("/admin/storage").await.text().contains(waiting));
+    fake.refuse_deletes(false);
+    sync(c, csrf, state).await;
+    assert_eq!(
+        fake.list("bucket-a/"),
+        copies(&[("v1.1", "first"), ("v2", "other")]),
+        "the old name is gone"
+    );
+    assert!(!c.get("/admin/storage").await.text().contains(waiting));
+
+    // ---- the upload under the new name fails (its answer is lost)
+    fake.lose_put_answers(true);
+    rename(c, csrf, releases[0], "v1.2").await;
+    sync(c, csrf, state).await;
+    let r = anon.get("/p/ren/v1.2/f.iso").await;
+    assert_eq!(
+        (r.status, r.body.as_slice()),
+        (StatusCode::OK, &b"first"[..])
+    );
+    assert!(!fake.has("bucket-a/ren/v1.1/f.iso"), "old copy left behind");
+    // Renamed again before it ever worked: that name leaves nothing either.
+    rename(c, csrf, releases[0], "v1.3").await;
+    fake.lose_put_answers(false);
+    sync(c, csrf, state).await;
+    assert_eq!(
+        fake.list("bucket-a/"),
+        copies(&[("v1.3", "first"), ("v2", "other")])
+    );
+
+    // ---- two releases trade names: each link gets its own file
+    rename(c, csrf, releases[0], "tmp").await;
+    rename(c, csrf, releases[1], "v1.3").await;
+    rename(c, csrf, releases[0], "v2").await;
+    sync(c, csrf, state).await;
+    assert_eq!(
+        fake.list("bucket-a/"),
+        copies(&[("v1.3", "other"), ("v2", "first")])
+    );
+    for v in ["v1.3", "v2"] {
+        assert_eq!(
+            redirect(anon, &format!("/p/ren/{v}/f.iso")).await,
+            format!("https://a.example.com/ren/{v}/f.iso")
+        );
+    }
+
+    // ---- unpublished while deletes fail: gone once they work again
+    fake.refuse_deletes(true);
+    for id in releases {
+        c.post_form(
+            &format!("/admin/releases/{id}/review"),
+            &[("csrf", csrf), ("decision", "reject")],
+        )
+        .await;
+    }
+    sync(c, csrf, state).await;
+    assert_eq!(fake.list("bucket-a/").len(), 2);
+    assert!(c.get("/admin/storage").await.text().contains(waiting));
+    fake.refuse_deletes(false);
+    sync(c, csrf, state).await;
+    assert_eq!(fake.list("bucket-a/"), []);
+}
+
+async fn rename(c: &mut Client, csrf: &str, release: i64, version: &str) {
+    let r = c
+        .post_form(
+            &format!("/admin/releases/{release}/edit"),
+            &[("csrf", csrf), ("version", version)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text());
 }

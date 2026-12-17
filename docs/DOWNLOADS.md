@@ -157,6 +157,11 @@ How it works here:
   bucket within seconds (the job wakes on every publishing change, deletion
   and import, and checks every minute anyway). R2 objects are public, so
   only published files are ever there.
+- Renaming a project or version uploads its files under the new name, then
+  deletes the old copies. Until a file's new copy is there, its new link uses
+  the old one. A copy that cannot be deleted (after a rename, unpublishing or
+  deleting) may still be public: it is listed under Admin, **Storage** and
+  tried again every minute until it is gone.
 - **Recompute hashes** leaves the copy alone. If it finds this server's file
   damaged, the file is marked failed and its download link answers 404, but
   the copy stays in the bucket and the error message links to it. To repair:
@@ -217,7 +222,7 @@ Admin, Storage, Save, then delete the old token.
 Changing the bucket (or account, or jurisdiction): run **Test** with the new
 settings, then **Save**. Every published file is copied to the new bucket;
 until a file's copy is there, this server serves it, so no download breaks.
-The site does not touch the old bucket again: its copies **stay public**
+The site does not touch the old bucket unless you switch back to it: its copies **stay public**
 until you delete them, or the bucket, in the dashboard (Admin, **Log** names
 the old bucket). Changing only the public URL copies nothing and applies at
 once. If you empty or recreate a bucket under the **same** name, the site

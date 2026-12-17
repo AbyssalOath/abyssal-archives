@@ -33,6 +33,15 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button type="submit" class="btn">Sync now (retry failures)</button>
   </form>
+  {% if !undeleted.is_empty() %}
+  <h3>Copies waiting to be deleted</h3>
+  <p class="alert alert-error">Copies that could not be deleted yet: {{ undeleted.len() }}. They may <strong>still be public</strong> on R2 under these names.
+    The site tries again about every minute, or now with Sync now. If it keeps failing, check the API token's permission or delete them in the Cloudflare dashboard.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Object</th><th scope="col">Error</th></tr></thead>
+    <tbody>{% for u in undeleted %}<tr><td><code>{{ u.0 }}</code></td><td>{{ u.1 }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
   {% if !failures.is_empty() %}
   <h3>Recent failures</h3>
   <div class="table-wrap"><table>
