@@ -43,9 +43,10 @@ const PART_SIZE: u64 = 128 << 20;
 const RETRY_AFTER: Duration = Duration::from_secs(15 * 60);
 /// How often the job looks for work without being woken.
 const SYNC_INTERVAL: Duration = Duration::from_secs(60);
-/// Cache lifetime given to objects. Paths are never overwritten, but a file
-/// deleted and imported again at the same path reuses its key.
-const OBJECT_CACHE_CONTROL: &str = "public, max-age=86400";
+/// Keeps Cloudflare from caching objects: a cached one would stay public
+/// after it was unpublished, and a key can be reused (releases trading names,
+/// a file deleted and imported again).
+pub const OBJECT_CACHE_CONTROL: &str = "no-store";
 
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -480,14 +481,7 @@ impl Client {
         F: Fn(u64, u64) -> Fut,
         Fut: std::future::Future<Output = Result<crate::storage::ByteReader, String>>,
     {
-        let meta = [
-            ("content-type", "application/octet-stream".to_string()),
-            (
-                "content-disposition",
-                crate::util::content_disposition(filename),
-            ),
-            ("cache-control", OBJECT_CACHE_CONTROL.to_string()),
-        ];
+        let meta = object_headers(filename);
         if len <= self.single_put_max {
             let reader = open(0, len).await?;
             let body = reqwest::Body::wrap_stream(ReaderStream::with_capacity(reader, 256 * 1024));
@@ -612,6 +606,33 @@ impl Client {
         result
     }
 
+    /// Gives an existing object today's headers by copying it onto itself:
+    /// nothing is uploaded. Only for objects up to 5 GiB.
+    pub async fn update_headers(&self, key: &str, filename: &str) -> Result<(), String> {
+        let mut headers = object_headers(filename).to_vec();
+        headers.push((
+            "x-amz-copy-source",
+            format!("/{}/{}", self.s.bucket, encode_key(key)),
+        ));
+        headers.push(("x-amz-metadata-directive", "REPLACE".to_string()));
+        let resp = self
+            .send(reqwest::Method::PUT, key, &[], EMPTY_SHA256, None, &headers)
+            .await?;
+        // A copy can fail after the 200 was sent; the body tells.
+        let text = Self::check(resp, "update headers")
+            .await?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        if text.contains("<Error>") {
+            return Err(format!(
+                "update headers: {}",
+                between(&text, "<Message>", "</Message>").unwrap_or(text)
+            ));
+        }
+        Ok(())
+    }
+
     /// Deletes an object (deleting a missing one is fine).
     pub async fn delete_object(&self, key: &str) -> Result<(), String> {
         let resp = self
@@ -636,6 +657,18 @@ impl Client {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse().ok()))
     }
+}
+
+/// The headers R2 sends with a download.
+fn object_headers(filename: &str) -> [(&'static str, String); 3] {
+    [
+        ("content-type", "application/octet-stream".to_string()),
+        (
+            "content-disposition",
+            crate::util::content_disposition(filename),
+        ),
+        ("cache-control", OBJECT_CACHE_CONTROL.to_string()),
+    ]
 }
 
 /// Text between two markers (first occurrence).
@@ -770,11 +803,51 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
         return Ok(format!("{removed} removed; uploads are off"));
     }
 
-    // 2. Uploads: missing, failed (after a pause), or under an old key
-    //    (renamed project/version).
     let have_by_id: HashMap<i64, &queries::R2Object> =
         have.iter().map(|o| (o.file_id, o)).collect();
     let now = chrono::Utc::now().naive_utc();
+    let retry = |o: &queries::R2Object| {
+        force
+            || now
+                .signed_duration_since(o.updated_at)
+                .to_std()
+                .unwrap_or_default()
+                >= RETRY_AFTER
+    };
+
+    // 2. Copies stored with other headers (by an earlier version). Renamed
+    //    ones get them with their new upload. Too big to copy in one request
+    //    also means too big for Cloudflare's cache (512 MB; Enterprise 5 GB).
+    let (mut updated, mut not_updated) = (0, 0);
+    for f in &public {
+        let Some(o) = have_by_id.get(&f.id).filter(|o| {
+            o.status == "uploaded"
+                && o.cache_control != OBJECT_CACHE_CONTROL
+                && o.object_key == key_for(f)
+                && o.size_bytes as u64 <= SINGLE_PUT_MAX
+                && (o.error.is_none() || retry(o))
+        }) else {
+            continue;
+        };
+        let result = client.update_headers(&o.object_key, &f.filename).await;
+        let (cache_control, error) = match &result {
+            Ok(()) => {
+                updated += 1;
+                (OBJECT_CACHE_CONTROL, None)
+            }
+            Err(e) => {
+                tracing::warn!(key = %o.object_key, error = %e, "could not update an R2 object's headers; retrying later");
+                not_updated += 1;
+                (o.cache_control.as_str(), Some(e.as_str()))
+            }
+        };
+        queries::r2_headers_updated(&st.db, f.id, cache_control, error)
+            .await
+            .map_err(db_err)?;
+    }
+
+    // 3. Uploads: missing, failed (after a pause), or under an old key
+    //    (renamed project/version).
     let (mut uploaded, mut failed) = (0, 0);
     for w in public.iter().filter(|f| f.uploadable()) {
         let key = key_for(w);
@@ -782,14 +855,7 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
         let needed = match old {
             None => true,
             Some(o) if o.status == "uploaded" => o.object_key != key,
-            Some(o) => {
-                force
-                    || now
-                        .signed_duration_since(o.updated_at)
-                        .to_std()
-                        .unwrap_or_default()
-                        >= RETRY_AFTER
-            }
+            Some(o) => retry(o),
         };
         if !needed {
             continue;
@@ -845,13 +911,20 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
             }
         }
     }
-    // 3. Old keys of renamed files, and whatever a failed upload left.
+    // 4. Old keys of renamed files, and whatever a failed upload left.
     if uploaded + failed > 0 {
         removed += delete_listed(st, &client, &target).await?;
     }
-    Ok(format!(
-        "{uploaded} uploaded, {failed} failed, {removed} removed"
-    ))
+    let mut summary = format!("{uploaded} uploaded, {failed} failed, {removed} removed");
+    if updated > 0 {
+        summary.push_str(&format!(", {updated} set to not be cached"));
+    }
+    if not_updated > 0 {
+        summary.push_str(&format!(
+            ", {not_updated} could not be set to not be cached (retried later; see the server log)"
+        ));
+    }
+    Ok(summary)
 }
 
 /// Deletes the objects listed in r2_deletions. Those that cannot be deleted
@@ -1086,6 +1159,8 @@ mod tests {
                         .is_err()
                 );
             }
+            c.update_headers(key, "x.bin").await.unwrap();
+            assert_eq!(c.head_object(key).await.unwrap(), Some(len as u64), "{key}");
             c.delete_object(key).await.unwrap();
             assert_eq!(c.head_object(key).await.unwrap(), None);
         }

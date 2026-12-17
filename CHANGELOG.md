@@ -36,5 +36,9 @@ Notable changes to this project, newest first.
 - Renaming a project or version no longer leaves old copies public on R2 when
   an upload or deletion fails. Deletions are now retried until they work, and
   the Storage page lists those still waiting. This adds a database migration.
+- Unpublished or deleted files no longer stay available from Cloudflare's
+  cache for up to a day when downloads come from R2: copies are now stored
+  with `Cache-Control: no-store`, and existing ones are changed in place. This
+  adds a database migration, and every download counts as an R2 request.
 - Two releases that trade names no longer lose an R2 copy, which broke the
   download link.

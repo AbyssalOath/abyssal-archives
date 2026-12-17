@@ -84,13 +84,12 @@ and http.request.method in {"GET" "HEAD"}
 That covers the project and release pages too, which is harmless (they are
 plain HTML without forms). Admin pages are not under these paths.
 
-Caching: Cloudflare caches responses with common download extensions
-(`.iso`, `.gz`, `.zip`, ...) by default, up to 512 MB per file on the
-Free, Pro and Business plans; bigger files always come from the server.
-Because a path never changes its content, caching is safe. Do **not** add a
-"Cache Everything" rule that covers `SHA256SUMS`, `SHA512SUMS` or
-`files.json` (they change when files are added; the app marks them
-`Cache-Control: no-cache`).
+Caching: the app and the R2 copies tell Cloudflare not to cache downloads
+(`Cache-Control: private` and `no-store`), so unpublishing or deleting a file
+takes effect at once. Do **not** add a Cache Rule ("Cache Everything", or an
+Edge Cache TTL) that covers the paths above or the R2 domain: it can override
+this, and an unpublished file would stay available from the cache. It would
+also serve outdated `SHA256SUMS`, `SHA512SUMS` and `files.json`.
 
 Check from outside (another network) after any change:
 
@@ -157,6 +156,13 @@ How it works here:
   bucket within seconds (the job wakes on every publishing change, deletion
   and import, and checks every minute anyway). R2 objects are public, so
   only published files are ever there.
+- The copies are stored with `Cache-Control: no-store`, so Cloudflare does not
+  keep them after they are deleted. Every download is then one R2 request
+  (files over 512 MB were never cached on the Free, Pro and Business plans
+  anyway). Versions before 0.1.1 allowed caching for a day; after the upgrade
+  the sync changes existing copies in place, without uploading them again.
+  What Cloudflare cached before that can stay for up to a day: to clear it at
+  once, use **Caching, Configuration, Purge Everything** in the dashboard.
 - Renaming a project or version uploads its files under the new name, then
   deletes the old copies. Until a file's new copy is there, its new link uses
   the old one. A copy that cannot be deleted (after a rename, unpublishing or

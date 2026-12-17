@@ -1468,6 +1468,7 @@ pub struct R2Object {
     pub file_id: i64,
     pub object_key: String,
     pub size_bytes: i64,
+    pub cache_control: String,
     pub status: String,
     pub error: Option<String>,
     pub updated_at: chrono::NaiveDateTime,
@@ -1492,7 +1493,7 @@ pub async fn public_files_for_sync(db: &MySqlPool) -> Result<Vec<SyncFile>> {
 /// earlier bucket stay until their file is copied to the current one.
 pub async fn r2_objects(db: &MySqlPool, target: &str) -> Result<Vec<R2Object>> {
     sqlx::query_as(
-        "SELECT file_id, object_key, size_bytes, status, error, updated_at FROM r2_objects \
+        "SELECT file_id, object_key, size_bytes, cache_control, status, error, updated_at FROM r2_objects \
          WHERE target = ?",
     )
     .bind(target)
@@ -1502,7 +1503,7 @@ pub async fn r2_objects(db: &MySqlPool, target: &str) -> Result<Vec<R2Object>> {
 
 pub async fn r2_object(db: &MySqlPool, target: &str, file_id: i64) -> Result<Option<R2Object>> {
     sqlx::query_as(
-        "SELECT file_id, object_key, size_bytes, status, error, updated_at FROM r2_objects \
+        "SELECT file_id, object_key, size_bytes, cache_control, status, error, updated_at FROM r2_objects \
          WHERE file_id = ? AND target = ?",
     )
     .bind(file_id)
@@ -1554,14 +1555,15 @@ pub async fn r2_record(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO r2_objects (file_id, target, object_key, size_bytes, status, error) VALUES (?, ?, ?, ?, ?, ?) \
+        "INSERT INTO r2_objects (file_id, target, object_key, size_bytes, cache_control, status, error) VALUES (?, ?, ?, ?, ?, ?, ?) \
          ON DUPLICATE KEY UPDATE target = VALUES(target), object_key = VALUES(object_key), size_bytes = VALUES(size_bytes), \
-         status = VALUES(status), error = VALUES(error), updated_at = NOW()",
+         cache_control = VALUES(cache_control), status = VALUES(status), error = VALUES(error), updated_at = NOW()",
     )
     .bind(file_id)
     .bind(target)
     .bind(key)
     .bind(size)
+    .bind(crate::r2::OBJECT_CACHE_CONTROL)
     .bind(status)
     .bind(error)
     .execute(&mut *tx)
@@ -1570,6 +1572,26 @@ pub async fn r2_record(
         r2_deleted(&mut *tx, target, key).await?;
     }
     tx.commit().await
+}
+
+/// Records a change of a copy's headers; with an error, when it was tried
+/// (the copy itself is still good).
+pub async fn r2_headers_updated(
+    db: &MySqlPool,
+    file_id: i64,
+    cache_control: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    let error = error.map(|e| e.chars().take(500).collect::<String>());
+    sqlx::query(
+        "UPDATE r2_objects SET cache_control = ?, error = ?, updated_at = NOW() WHERE file_id = ?",
+    )
+    .bind(cache_control)
+    .bind(error)
+    .bind(file_id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// The file is gone or no longer public: its copy is listed for deletion.

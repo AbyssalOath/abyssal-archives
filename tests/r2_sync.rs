@@ -33,6 +33,11 @@ struct Inner {
     /// Uploads are stored but answered with an error (a lost answer).
     lose_put_answers: bool,
     refuse_deletes: bool,
+    /// Cache-Control by object.
+    cache: BTreeMap<String, String>,
+    /// In-place copies (header changes) asked for.
+    copies: Vec<String>,
+    refuse_copies: bool,
 }
 
 impl FakeS3 {
@@ -51,6 +56,9 @@ impl FakeS3 {
     fn refuse_deletes(&self, on: bool) {
         self.0.lock().unwrap().refuse_deletes = on;
     }
+    fn cache(&self, object: &str) -> String {
+        self.0.lock().unwrap().cache[object].clone()
+    }
     /// Objects whose name starts with `prefix`, as (name, content).
     fn list(&self, prefix: &str) -> Vec<(String, String)> {
         let inner = self.0.lock().unwrap();
@@ -65,6 +73,22 @@ impl FakeS3 {
 
 async fn s3(State(fake): State<FakeS3>, req: Request) -> StatusCode {
     let object = req.uri().path().trim_start_matches('/').to_string();
+    let headers = req.headers().clone();
+    let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_string());
+    let cache = header("cache-control").unwrap_or_default();
+    if let Some(source) = header("x-amz-copy-source") {
+        assert_eq!(source, format!("/{object}"), "only copied onto itself");
+        assert_eq!(header("x-amz-metadata-directive").unwrap(), "REPLACE");
+        assert!(header("content-disposition").unwrap().contains("f.iso"));
+        let mut inner = fake.0.lock().unwrap();
+        inner.copies.push(object.clone());
+        if inner.refuse_copies {
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        }
+        assert!(inner.objects.contains_key(&object));
+        inner.cache.insert(object, cache);
+        return StatusCode::OK;
+    }
     match *req.method() {
         Method::PUT => {
             let data = to_bytes(req.into_body(), usize::MAX).await.unwrap();
@@ -73,6 +97,7 @@ async fn s3(State(fake): State<FakeS3>, req: Request) -> StatusCode {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let mut inner = fake.0.lock().unwrap();
+            inner.cache.insert(object.clone(), cache);
             inner.objects.insert(object, data.to_vec());
             if inner.lose_put_answers {
                 return StatusCode::INTERNAL_SERVER_ERROR;
@@ -483,6 +508,49 @@ async fn renames(c: &mut Client, anon: &mut Client, csrf: &str, state: &AppState
             format!("https://a.example.com/ren/{v}/f.iso")
         );
     }
+
+    // ---- nothing may stay in Cloudflare's cache after it is unpublished
+    let names = ["bucket-a/ren/v1.3/f.iso", "bucket-a/ren/v2/f.iso"];
+    for name in names {
+        assert_eq!(fake.cache(name), "no-store");
+    }
+    // Copies from before that: only their headers change, in place.
+    sqlx::query("UPDATE r2_objects SET cache_control = ''")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    for name in names {
+        let old = "public, max-age=86400".to_string();
+        fake.0.lock().unwrap().cache.insert(name.into(), old);
+    }
+    let uploads = fake.puts().len();
+    let copies_asked = || fake.0.lock().unwrap().copies.len();
+    fake.0.lock().unwrap().refuse_copies = true;
+    c.post_form("/admin/storage/sync", &[("csrf", csrf)]).await;
+    until("the headers are tried", || copies_asked() >= 2).await;
+    // Refused: the copy is still good, and it is not tried every time.
+    assert_eq!(
+        anon.get("/p/ren/v2/f.iso").await.location(),
+        "https://a.example.com/ren/v2/f.iso"
+    );
+    until("the pass ends", || !state.r2_status.lock().unwrap().running).await;
+    let asked = copies_asked();
+    state.r2_status.lock().unwrap().last_finished = None;
+    filehost::r2::wake(state);
+    until("a sync pass ends", || {
+        state.r2_status.lock().unwrap().last_finished.is_some()
+    })
+    .await;
+    assert_eq!(copies_asked(), asked, "retried too soon");
+    fake.0.lock().unwrap().refuse_copies = false;
+    sync(c, csrf, state).await;
+    for name in names {
+        assert_eq!(fake.cache(name), "no-store");
+    }
+    let asked = copies_asked();
+    sync(c, csrf, state).await;
+    assert_eq!(copies_asked(), asked, "once is enough");
+    assert_eq!(fake.puts().len(), uploads, "nothing was uploaded again");
 
     // ---- unpublished while deletes fail: gone once they work again
     fake.refuse_deletes(true);
