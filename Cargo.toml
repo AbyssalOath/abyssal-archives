@@ -28,7 +28,6 @@ hyper-util = { version = "0.1.21", features = ["tokio", "server", "server-auto",
 percent-encoding = "2.3.2"
 pulldown-cmark = "0.13.4"
 qrcode = { version = "0.14.1", default-features = false, features = ["svg"] }
-rand = "0.10.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "socks"] }
 rustix = { version = "1", features = ["fs", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }

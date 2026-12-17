@@ -24,7 +24,7 @@ RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 # Distroless: glibc, CA certificates (mirror Verify checks TLS), nothing
 # else: no shell, no package manager. The HEALTHCHECK uses the binary's own
 # `healthcheck` subcommand.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:e792ab3d241a468a4fd7519ddbbebe66b49b5f365771716ea688ad40b6c6f1c2
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 COPY --from=builder /build/target/release/filehost /app/filehost
 

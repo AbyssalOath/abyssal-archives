@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  # New advisories appear without any change here; find them without a push.
+  schedule:
+    - cron: "23 6 * * 1" # Mondays, UTC
 
 permissions:
   contents: read
