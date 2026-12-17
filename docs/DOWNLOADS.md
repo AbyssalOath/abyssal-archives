@@ -207,6 +207,16 @@ never logged. If `TOTP_ENCRYPTION_KEY` changes, enter the secret again.
 To rotate the token: create a new one in Cloudflare, paste both keys in
 Admin, Storage, Save, then delete the old token.
 
+Changing the bucket (or account, or jurisdiction): run **Test** with the new
+settings, then **Save**. Every published file is copied to the new bucket;
+until a file's copy is there, this server serves it, so no download breaks.
+The site does not touch the old bucket again: its copies **stay public**
+until you delete them, or the bucket, in the dashboard (Admin, **Log** names
+the old bucket). Changing only the public URL copies nothing and applies at
+once. If you empty or recreate a bucket under the **same** name, the site
+cannot tell: use **Stop using R2** and set it up again, so everything is
+uploaded anew.
+
 Stopping: untick **Serve downloads from R2** to serve from this server
 again (copies stay and keep syncing), or **Stop using R2** to also forget
 the settings. Objects already in the bucket are not deleted by "Stop using

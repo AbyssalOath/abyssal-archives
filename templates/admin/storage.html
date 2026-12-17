@@ -76,7 +76,7 @@
       <option value="eu"{% if jurisdiction == "eu" %} selected{% endif %}>EU</option>
       <option value="fedramp"{% if jurisdiction == "fedramp" %} selected{% endif %}>FedRAMP</option>
     </select>
-    <label for="bucket">Bucket</label>
+    <label for="bucket">Bucket <span class="muted">(after a change every file is copied again; copies in the old bucket stay there)</span></label>
     <input id="bucket" name="bucket" value="{{ bucket }}" maxlength="63" autocomplete="off" spellcheck="false">
     <label for="access_key_id">Access Key ID</label>
     <input id="access_key_id" name="access_key_id" value="{{ access_key_id }}" maxlength="128" autocomplete="off" spellcheck="false">

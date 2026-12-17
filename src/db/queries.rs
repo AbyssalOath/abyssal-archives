@@ -1476,20 +1476,25 @@ pub async fn public_files_for_sync(db: &MySqlPool) -> Result<Vec<SyncFile>> {
     .await
 }
 
-pub async fn r2_objects(db: &MySqlPool) -> Result<Vec<R2Object>> {
+/// The copies in one bucket (`target`: R2Settings::target). Rows of an
+/// earlier bucket stay until their file is copied to the current one.
+pub async fn r2_objects(db: &MySqlPool, target: &str) -> Result<Vec<R2Object>> {
     sqlx::query_as(
-        "SELECT file_id, object_key, size_bytes, status, error, updated_at FROM r2_objects",
+        "SELECT file_id, object_key, size_bytes, status, error, updated_at FROM r2_objects \
+         WHERE target = ?",
     )
+    .bind(target)
     .fetch_all(db)
     .await
 }
 
-pub async fn r2_object(db: &MySqlPool, file_id: i64) -> Result<Option<R2Object>> {
+pub async fn r2_object(db: &MySqlPool, target: &str, file_id: i64) -> Result<Option<R2Object>> {
     sqlx::query_as(
         "SELECT file_id, object_key, size_bytes, status, error, updated_at FROM r2_objects \
-         WHERE file_id = ?",
+         WHERE file_id = ? AND target = ?",
     )
     .bind(file_id)
+    .bind(target)
     .fetch_optional(db)
     .await
 }
@@ -1497,6 +1502,7 @@ pub async fn r2_object(db: &MySqlPool, file_id: i64) -> Result<Option<R2Object>>
 /// Records an upload result (insert or replace).
 pub async fn r2_record(
     db: &MySqlPool,
+    target: &str,
     file_id: i64,
     key: &str,
     size: i64,
@@ -1505,11 +1511,12 @@ pub async fn r2_record(
 ) -> Result<()> {
     let error = error.map(|e| e.chars().take(500).collect::<String>());
     sqlx::query(
-        "INSERT INTO r2_objects (file_id, object_key, size_bytes, status, error) VALUES (?, ?, ?, ?, ?) \
-         ON DUPLICATE KEY UPDATE object_key = VALUES(object_key), size_bytes = VALUES(size_bytes), \
+        "INSERT INTO r2_objects (file_id, target, object_key, size_bytes, status, error) VALUES (?, ?, ?, ?, ?, ?) \
+         ON DUPLICATE KEY UPDATE target = VALUES(target), object_key = VALUES(object_key), size_bytes = VALUES(size_bytes), \
          status = VALUES(status), error = VALUES(error), updated_at = NOW()",
     )
     .bind(file_id)
+    .bind(target)
     .bind(key)
     .bind(size)
     .bind(status)
@@ -1530,12 +1537,14 @@ pub async fn r2_forget(db: &MySqlPool, file_id: i64) -> Result<()> {
 /// Failed uploads with the file's place, newest first (admin status page).
 pub async fn r2_failures(
     db: &MySqlPool,
+    target: &str,
     limit: i64,
 ) -> Result<Vec<(String, String, chrono::NaiveDateTime)>> {
     sqlx::query_as(
         "SELECT o.object_key, COALESCE(o.error, ''), o.updated_at FROM r2_objects o \
-         WHERE o.status = 'failed' ORDER BY o.updated_at DESC LIMIT ?",
+         WHERE o.status = 'failed' AND o.target = ? ORDER BY o.updated_at DESC LIMIT ?",
     )
+    .bind(target)
     .bind(limit)
     .fetch_all(db)
     .await

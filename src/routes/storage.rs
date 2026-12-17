@@ -70,13 +70,13 @@ async fn render_storage(st: &AppState, admin: &AdminUser, x: Extra) -> Result<Re
     let saved = st.r2();
     let form = x.form.unwrap_or_else(|| saved.clone());
     let wanted = queries::public_files_for_sync(&st.db).await?;
-    let have = queries::r2_objects(&st.db).await?;
+    let have = queries::r2_objects(&st.db, &saved.target()).await?;
     let wanted_ids: std::collections::HashSet<i64> = wanted.iter().map(|w| w.id).collect();
     let uploaded: Vec<_> = have
         .iter()
         .filter(|o| o.status == "uploaded" && wanted_ids.contains(&o.file_id))
         .collect();
-    let failures = queries::r2_failures(&st.db, 20)
+    let failures = queries::r2_failures(&st.db, &saved.target(), 20)
         .await?
         .into_iter()
         .map(|(key, err, at)| (key, err, at.format("%Y-%m-%d %H:%M UTC").to_string()))
@@ -136,6 +136,9 @@ async fn storage_page(
 ) -> Result<Response, AppError> {
     let flash = match q.msg.as_deref() {
         Some("saved") => Some("Saved. The sync job starts within a minute (or use Sync now)."),
+        Some("bucket") => Some(
+            "Saved. The bucket changed: downloads come from this server until each file is copied to the new bucket. Copies in the previous bucket are not deleted and stay public: delete them, or that bucket, in the Cloudflare dashboard.",
+        ),
         Some("sync") => Some("Sync started. This page refreshes while it runs."),
         Some("removed") => Some(
             "R2 is off and its settings are removed. Objects already in the bucket stay there until you delete them in the Cloudflare dashboard.",
@@ -198,7 +201,8 @@ async fn storage_save(
     Form(f): Form<StorageForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    let new = f.settings(&st.r2());
+    let old = st.r2();
+    let new = f.settings(&old);
     let error = match st.config.security.totp_key {
         None => Some(
             "TOTP_ENCRYPTION_KEY is not set in .env, so the secret cannot be stored safely. \
@@ -219,9 +223,16 @@ async fn storage_save(
     }
     let key = st.config.security.totp_key.expect("checked above");
     r2::save(&st.db, &key, &new).await?;
+    let moved = !old.bucket.is_empty() && old.target() != new.target();
     let detail = format!(
-        "bucket {}, {}, uploads {}, serving {}",
+        "bucket {}{}, {}, uploads {}, serving {}",
         new.bucket,
+        if moved {
+            // Named here because copies there have to be deleted by hand.
+            format!(" (before: {} of account {})", old.bucket, old.account_id)
+        } else {
+            String::new()
+        },
         new.public_url,
         if new.sync { "on" } else { "off" },
         if new.serve { "on" } else { "off" }
@@ -235,7 +246,8 @@ async fn storage_save(
         Some(&detail),
     )
     .await;
-    Ok(Redirect::to("/admin/storage?msg=saved").into_response())
+    let msg = if moved { "bucket" } else { "saved" };
+    Ok(Redirect::to(&format!("/admin/storage?msg={msg}")).into_response())
 }
 
 /// Tests the settings in the form (falling back to the stored secret)

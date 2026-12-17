@@ -240,13 +240,18 @@ pub fn count_files(dir: &std::path::Path) -> usize {
 pub async fn test_app(
     extra: &[(&str, String)],
 ) -> Option<(Router, sqlx::MySqlPool, tempfile::TempDir)> {
+    let (state, dir) = test_state(extra).await?;
+    let db = state.db.clone();
+    Some((filehost::app(state), db, dir))
+}
+
+/// The state alone, for tests that also run background jobs.
+pub async fn test_state(extra: &[(&str, String)]) -> Option<(AppState, tempfile::TempDir)> {
     let db_url = std::env::var("TEST_DATABASE_URL").ok()?;
     reset_db(&db_url).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("incoming")).unwrap();
     let env = test_env(dir.path(), extra);
     let config = Config::from_lookup(|k| env.get(k).cloned()).unwrap();
-    let state = AppState::init(config).await.unwrap();
-    let db = state.db.clone();
-    Some((filehost::app(state), db, dir))
+    Some((AppState::init(config).await.unwrap(), dir))
 }

@@ -728,7 +728,7 @@ async fn r2_settings_and_redirects() {
     let url = "/p/sanctum/v1/s.iso";
     assert_eq!(anon.get(url).await.body, data);
     // Uploaded: one redirect to the copy, never cached; counted from byte 0.
-    sqlx::query("INSERT INTO r2_objects (file_id, object_key, size_bytes, status) VALUES (?, 'sanctum/v1/s.iso', ?, 'uploaded')")
+    sqlx::query("INSERT INTO r2_objects (file_id, target, object_key, size_bytes, status) VALUES (?, '0123456789abcdef0123456789abcdef/default/abyssal-downloads', 'sanctum/v1/s.iso', ?, 'uploaded')")
         .bind(file_id)
         .bind(data.len() as i64)
         .execute(&db)

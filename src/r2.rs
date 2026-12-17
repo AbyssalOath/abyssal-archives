@@ -103,6 +103,17 @@ impl R2Settings {
         }
     }
 
+    /// Names the bucket in r2_objects. The public URL and the keys are not
+    /// part of it: changing those does not move any object. (Migration 0008
+    /// builds the same string.)
+    pub fn target(&self) -> String {
+        let jurisdiction = match self.jurisdiction.as_str() {
+            "" => "default",
+            j => j,
+        };
+        format!("{}/{jurisdiction}/{}", self.account_id, self.bucket)
+    }
+
     /// The public URL of an object.
     pub fn public_object_url(&self, key: &str) -> String {
         format!("{}/{}", self.public_url, encode_key(key))
@@ -738,7 +749,10 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
     let wanted = queries::public_files_for_sync(&st.db)
         .await
         .map_err(db_err)?;
-    let have = queries::r2_objects(&st.db).await.map_err(db_err)?;
+    // Recorded with every upload, so one that ends after the bucket was
+    // changed still counts for the bucket it went to.
+    let target = s.target();
+    let have = queries::r2_objects(&st.db, &target).await.map_err(db_err)?;
     let wanted_by_id: HashMap<i64, &queries::SyncFile> = wanted.iter().map(|w| (w.id, w)).collect();
     let key_for = |w: &queries::SyncFile| object_key(&w.slug, &w.version, &w.path);
 
@@ -796,8 +810,9 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
         if !needed {
             continue;
         }
-        if !st.r2().sync {
-            break; // turned off meanwhile
+        let current = st.r2();
+        if !current.sync || current.target() != target {
+            break; // turned off or another bucket meanwhile
         }
         st.r2_status.lock().unwrap().current = Some(format!("{}/{}/{}", w.slug, w.version, w.path));
         let backend = st
@@ -820,7 +835,7 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
             .await
         {
             Ok(()) => {
-                queries::r2_record(&st.db, w.id, &key, w.size_bytes, "uploaded", None)
+                queries::r2_record(&st.db, &target, w.id, &key, w.size_bytes, "uploaded", None)
                     .await
                     .map_err(db_err)?;
                 // A renamed project/version: drop the copy under the old key.
@@ -836,9 +851,17 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
             }
             Err(e) => {
                 tracing::warn!(file_id = w.id, error = %e, "R2 upload failed");
-                queries::r2_record(&st.db, w.id, &key, w.size_bytes, "failed", Some(&e))
-                    .await
-                    .map_err(db_err)?;
+                queries::r2_record(
+                    &st.db,
+                    &target,
+                    w.id,
+                    &key,
+                    w.size_bytes,
+                    "failed",
+                    Some(&e),
+                )
+                .await
+                .map_err(db_err)?;
                 failed += 1;
             }
         }
@@ -849,13 +872,13 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
 }
 
 /// Where a download should go: the R2 copy's URL when serving from R2 is on
-/// and this file's copy is uploaded under its current key.
+/// and this file has a copy in the current bucket.
 pub async fn redirect_target(st: &AppState, file_id: i64) -> Option<String> {
     let s = st.r2();
     if !s.serve || !s.complete() {
         return None;
     }
-    match queries::r2_object(&st.db, file_id).await {
+    match queries::r2_object(&st.db, &s.target(), file_id).await {
         Ok(Some(o)) if o.status == "uploaded" => Some(s.public_object_url(&o.object_key)),
         Ok(_) => None,
         Err(e) => {
@@ -964,6 +987,11 @@ mod tests {
             ..good.clone()
         };
         assert!(eu.endpoint().contains(".eu.r2.cloudflarestorage.com"));
+        assert_eq!(
+            good.target(),
+            "0123456789abcdef0123456789abcdef/default/abyssal-downloads"
+        );
+        assert_ne!(good.target(), eu.target(), "a bucket per jurisdiction");
         assert_eq!(
             good.public_object_url("p/1.0/a b.iso"),
             "https://dl.example.com/p/1.0/a%20b.iso"

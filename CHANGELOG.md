@@ -26,3 +26,7 @@ Notable changes to this project, newest first.
 
 - Creating a new release no longer breaks the "latest" links. `/latest`, the
   "Latest" badge and the home page skip a release until it has files.
+- Changing the R2 bucket no longer breaks downloads. Before, they were
+  redirected to the new bucket although the files had never been copied there.
+  Now each file is served from this server until its copy is in the new
+  bucket. This adds a database migration.

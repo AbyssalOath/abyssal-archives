@@ -398,7 +398,7 @@ python3 tests/browser/flow.py http://localhost:8080   # real-browser flow (Playw
 ```
 
 The database tests (`tests/integration.rs`, `tests/security.rs`,
-`tests/members.rs`, `tests/releases.rs`) drive the full router against a real MariaDB. They
+`tests/members.rs`, `tests/releases.rs`, `tests/r2_sync.rs`) drive the full router against a real MariaDB. They
 **wipe the database they are given**, so use a dedicated one. Without
 `TEST_DATABASE_URL` they skip. Queries are runtime-checked
 (`sqlx::query`), so building never needs a database. Migrations in
