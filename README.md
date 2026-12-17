@@ -411,6 +411,7 @@ src/
   main.rs            CLI entry (serve, `import`, `admin reset-2fa`, `healthcheck`)
   lib.rs             module list, server startup
   config.rs          env parsing and validation
+  dates.rs           UTC date formats for pages, files.json and R2 signing
   state.rs           AppState, download URL helpers
   settings.rs        site settings (env seeding, admin overrides)
   routes/            public.rs (pages, stable URLs, latest, files.json),

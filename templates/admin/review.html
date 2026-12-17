@@ -17,7 +17,7 @@
     <tr>
       <td>{{ p.project_name }}</td>
       <td>{% if let Some(o) = p.owner %}{{ o }}{% else %}<span class="muted">none</span>{% endif %}</td>
-      <td>{{ p.created_at.format("%Y-%m-%d") }}</td>
+      <td>{{ p.created_at.day_text() }}</td>
       <td class="row-actions">
         <a class="btn btn-small" href="/admin/projects/{{ p.id }}/edit">Check and decide</a>
         <a class="btn btn-small" href="/admin/projects/{{ p.id }}/releases">Releases</a>
@@ -43,7 +43,7 @@
       <td>{{ r.project_name }}</td>
       <td>{{ r.version }}</td>
       <td>{% if let Some(o) = r.owner %}{{ o }}{% else %}<span class="muted">none</span>{% endif %}</td>
-      <td>{{ r.created_at.format("%Y-%m-%d") }}</td>
+      <td>{{ r.created_at.day_text() }}</td>
       <td class="row-actions"><a class="btn btn-small" href="/admin/releases/{{ r.id }}/files">Check files and decide</a></td>
     </tr>
     {% endfor %}

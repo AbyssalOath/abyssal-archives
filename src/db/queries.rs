@@ -765,7 +765,7 @@ pub async fn create_release(
     project_id: i64,
     version: &str,
     notes_md: &str,
-    released_at: chrono::NaiveDate,
+    released_at: time::Date,
     review_status: &str,
 ) -> Result<i64> {
     let res = sqlx::query(
@@ -787,7 +787,7 @@ pub async fn update_release(
     id: i64,
     version: &str,
     notes_md: &str,
-    released_at: chrono::NaiveDate,
+    released_at: time::Date,
     review: Option<&str>,
 ) -> Result<()> {
     sqlx::query(
@@ -1471,7 +1471,7 @@ pub struct R2Object {
     pub cache_control: String,
     pub status: String,
     pub error: Option<String>,
-    pub updated_at: chrono::NaiveDateTime,
+    pub updated_at: time::PrimitiveDateTime,
 }
 
 /// Every file of a published release (approved, of an approved project),
@@ -1663,7 +1663,7 @@ pub async fn r2_failures(
     db: &MySqlPool,
     target: &str,
     limit: i64,
-) -> Result<Vec<(String, String, chrono::NaiveDateTime)>> {
+) -> Result<Vec<(String, String, time::PrimitiveDateTime)>> {
     sqlx::query_as(
         "SELECT o.object_key, COALESCE(o.error, ''), o.updated_at FROM r2_objects o \
          WHERE o.status = 'failed' AND o.target = ? ORDER BY o.updated_at DESC LIMIT ?",

@@ -16,6 +16,9 @@ Notable changes to this project, newest first.
 
 ### Changed
 
+- Replaced the unmaintained `chrono` library with `time`. Dates look and are
+  entered the same. A file in the incoming folder with an impossible
+  modification date shows "unknown".
 - CI also runs every Monday, so new security advisories are noticed without a
   push.
 - `/p/<project>/latest/download` serves the newest recommended file, even if a

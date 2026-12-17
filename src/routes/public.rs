@@ -22,6 +22,7 @@ use serde::Deserialize;
 use tokio_util::io::ReaderStream;
 
 use crate::checksums::{Algo, build_sums, sums_line};
+use crate::dates::DateText;
 use crate::db::models::{FileRow, Mirror, Project, ProjectListItem, Release, status};
 use crate::db::queries;
 use crate::error::AppError;
@@ -243,7 +244,7 @@ fn release_view(
         verify_hint: Algo::Sha256.verify_hint(),
         page_url: base,
         version: r.version,
-        date: r.released_at.format("%Y-%m-%d").to_string(),
+        date: r.released_at.day_text(),
         notes_html: markdown::render(&r.notes_md),
         main,
         folders,
@@ -490,7 +491,7 @@ async fn files_json(
             .collect(),
         project: p.slug,
         version: r.version,
-        released_at: r.released_at.format("%Y-%m-%d").to_string(),
+        released_at: r.released_at.day_text(),
     };
     let json = serde_json::to_string_pretty(&body).map_err(AppError::internal)?;
     let mut resp = Response::new(Body::from(json + "\n"));

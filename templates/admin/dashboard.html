@@ -27,9 +27,9 @@
   {% else %}
     {% if let Some(t) = integrity.finished %}
       {% if integrity.problems.is_empty() %}
-      <p class="alert alert-ok">Last check {{ t.format("%Y-%m-%d %H:%M UTC") }}: all {{ integrity.checked }} files match.</p>
+      <p class="alert alert-ok">Last check {{ t.minute_text() }}: all {{ integrity.checked }} files match.</p>
       {% else %}
-      <p class="alert alert-error">Last check {{ t.format("%Y-%m-%d %H:%M UTC") }}: {{ integrity.problems.len() }} problem(s) in {{ integrity.checked }} files.
+      <p class="alert alert-error">Last check {{ t.minute_text() }}: {{ integrity.problems.len() }} problem(s) in {{ integrity.checked }} files.
         Use "Recompute hashes" on a file to mark it failed, then re-import it.</p>
       <ul>{% for p in integrity.problems %}<li>#{{ p.0 }} <code>{{ p.1 }}</code>: {{ p.2 }}</li>{% endfor %}</ul>
       {% endif %}

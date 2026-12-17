@@ -14,14 +14,15 @@ use axum::extract::{DefaultBodyLimit, Form, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use chrono::{NaiveDate, Utc};
 use futures_util::TryStreamExt;
 use serde::Deserialize;
+use time::Date;
 use tokio::io::AsyncWriteExt;
 
 use super::auth::{Actor, AdminUser};
 use crate::config::parse_size;
 use crate::config::{Config, validate_base_url};
+use crate::dates::{self, DateText};
 use crate::db::models::{
     FileRow, ImportBatch, Mirror, Project, Release, Stats, WorkspaceProject, review, status,
 };
@@ -525,7 +526,7 @@ struct ReleaseForm {
 /// Validated release fields.
 struct ReleaseValues {
     version: String,
-    released_at: NaiveDate,
+    released_at: Date,
 }
 
 impl ReleaseForm {
@@ -546,10 +547,9 @@ impl ReleaseForm {
         }
         let date = self.released_at.trim();
         let released_at = if date.is_empty() {
-            Utc::now().date_naive()
+            dates::now().date()
         } else {
-            NaiveDate::parse_from_str(date, "%Y-%m-%d")
-                .map_err(|_| "Date must be YYYY-MM-DD.".to_string())?
+            dates::parse_day(date).ok_or("Date must be YYYY-MM-DD.")?
         };
         Ok(ReleaseValues {
             version,
@@ -607,7 +607,7 @@ async fn render_releases(
         .map(|r| ReleaseRow {
             id: r.id,
             version: r.version,
-            date: r.released_at.format("%Y-%m-%d").to_string(),
+            date: r.released_at.day_text(),
             review_status: r.review_status,
             review_note: r.review_note.unwrap_or_default(),
         })
@@ -634,7 +634,7 @@ async fn releases_page(
 ) -> Result<Response, AppError> {
     let project = load_project(&st, &actor, project_id).await?;
     let form = ReleaseFields {
-        released_at: Utc::now().date_naive().format("%Y-%m-%d").to_string(),
+        released_at: dates::now().day_text(),
         ..Default::default()
     };
     render_releases(&st, &actor, project, form, None).await
@@ -709,7 +709,7 @@ async fn release_edit_page(
         form: ReleaseFields {
             version: r.version,
             notes_md: r.notes_md,
-            released_at: r.released_at.format("%Y-%m-%d").to_string(),
+            released_at: r.released_at.day_text(),
         },
         error: None,
         resubmits: member_review(&st, &actor).is_some(),
@@ -847,7 +847,7 @@ impl From<ImportBatch> for BatchView {
     fn from(b: ImportBatch) -> Self {
         BatchView {
             id: b.id,
-            created: b.created_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            created: b.created_at.minute_text(),
             running: b.finished_at.is_none(),
             folder: b.folder,
             total: b.total,
@@ -980,9 +980,7 @@ fn candidate_groups(st: &AppState, list: Vec<incoming::Candidate>) -> Vec<Candid
         entry.0.push(CandidateView {
             in_flight,
             size: human_size(c.size),
-            modified: chrono::DateTime::<Utc>::from(c.modified)
-                .format("%Y-%m-%d %H:%M UTC")
-                .to_string(),
+            modified: dates::file_time_text(c.modified),
             settled: c.settled,
             rel_path: c.rel_path,
         });
@@ -1773,7 +1771,7 @@ async fn render_mirrors(
             source: m.source,
             last_checked: m
                 .last_checked_at
-                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .map(|t| t.minute_text())
                 .unwrap_or_default(),
             last_error: m.last_error.unwrap_or_default(),
         })

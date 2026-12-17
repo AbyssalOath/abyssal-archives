@@ -7,6 +7,7 @@
 
 pub mod checksums;
 pub mod config;
+pub mod dates;
 pub mod db;
 pub mod error;
 pub mod fsid;

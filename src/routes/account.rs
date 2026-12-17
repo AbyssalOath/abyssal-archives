@@ -242,7 +242,7 @@ async fn twofa_confirm(
         .await;
     };
     let digits: String = f.code.chars().filter(|c| !c.is_whitespace()).collect();
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let ok = match totp::verify(&secret, &digits, now, t.totp_last_step) {
         Some(step) => queries::claim_totp_step(&st.db, admin.id, step).await?,
         None => false,

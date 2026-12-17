@@ -67,7 +67,7 @@ fn sha(data: &[u8]) -> String {
 /// Waits for an import batch to finish; returns (done, skipped, failed).
 async fn wait_batch(db: &sqlx::MySqlPool, batch: i64) -> (i64, i64, i64) {
     for _ in 0..1200 {
-        let finished: Option<chrono::NaiveDateTime> =
+        let finished: Option<time::PrimitiveDateTime> =
             sqlx::query_scalar("SELECT finished_at FROM import_batches WHERE id = ?")
                 .bind(batch)
                 .fetch_one(db)

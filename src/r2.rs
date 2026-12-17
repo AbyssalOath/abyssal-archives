@@ -30,6 +30,7 @@ use sqlx::MySqlPool;
 use tokio::io::AsyncReadExt;
 use tokio_util::io::ReaderStream;
 
+use crate::dates::DateText;
 use crate::db::queries;
 use crate::state::AppState;
 use crate::util::encode_path_segment;
@@ -402,7 +403,7 @@ impl Client {
         } else {
             format!("/{}/{}", self.s.bucket, encode_key(key))
         };
-        let amz_date = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+        let amz_date = crate::dates::now().amz_text();
         let mut headers = BTreeMap::from([
             ("host".to_string(), host),
             ("x-amz-content-sha256".to_string(), payload_hash.to_string()),
@@ -736,7 +737,7 @@ pub struct SyncStatus {
     pub running: bool,
     /// The file being uploaded now.
     pub current: Option<String>,
-    pub last_finished: Option<chrono::DateTime<chrono::Utc>>,
+    pub last_finished: Option<time::OffsetDateTime>,
     /// Summary of the last run.
     pub last_result: String,
     /// Retry failed uploads at once on the next run ("Sync now").
@@ -762,7 +763,7 @@ pub fn spawn_worker(st: AppState) {
             let mut status = st.r2_status.lock().unwrap();
             status.running = false;
             status.current = None;
-            status.last_finished = Some(chrono::Utc::now());
+            status.last_finished = Some(time::OffsetDateTime::now_utc());
             status.last_result = match result {
                 Ok(r) => r,
                 Err(e) => {
@@ -805,14 +806,9 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
 
     let have_by_id: HashMap<i64, &queries::R2Object> =
         have.iter().map(|o| (o.file_id, o)).collect();
-    let now = chrono::Utc::now().naive_utc();
+    let now = crate::dates::now();
     let retry = |o: &queries::R2Object| {
-        force
-            || now
-                .signed_duration_since(o.updated_at)
-                .to_std()
-                .unwrap_or_default()
-                >= RETRY_AFTER
+        force || Duration::try_from(now - o.updated_at).unwrap_or_default() >= RETRY_AFTER
     };
 
     // 2. Copies stored with other headers (by an earlier version). Renamed

@@ -1,6 +1,6 @@
 //! Row types returned by queries.
 
-use chrono::{NaiveDate, NaiveDateTime};
+use time::{Date, PrimitiveDateTime};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Project {
@@ -10,7 +10,7 @@ pub struct Project {
     pub summary: String,
     pub description_md: String,
     pub owner_id: Option<i64>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
     /// See [`review`]; only approved projects are public.
     pub review_status: String,
     pub review_note: Option<String>,
@@ -59,12 +59,12 @@ pub struct Release {
     pub project_id: i64,
     pub version: String,
     pub notes_md: String,
-    pub released_at: NaiveDate,
+    pub released_at: Date,
     /// Detached ASCII-armored signature of SHA256SUMS (made off-server).
     pub sums_signature: Option<String>,
     /// SHA-256 of the SHA256SUMS content the signature was made for.
     pub sums_signed_sha256: Option<String>,
-    pub sums_signed_at: Option<NaiveDateTime>,
+    pub sums_signed_at: Option<PrimitiveDateTime>,
     /// The file /p/<project>/latest/download serves.
     pub recommended_file_id: Option<i64>,
     /// See [`review`]; only approved releases (of approved projects) are public.
@@ -99,7 +99,7 @@ pub struct FileRow {
     pub status: String,
     pub error_message: Option<String>,
     pub torrent_infohash: Option<String>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
 }
 
 /// The user behind a valid (unexpired, not idle) session.
@@ -134,7 +134,7 @@ pub struct UserRow {
     pub signup_note: Option<String>,
     pub upload_limit_bytes: Option<i64>,
     pub storage_quota_bytes: Option<i64>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
     pub projects: i64,
     /// Bytes stored in the user's projects (any file status).
     pub used_bytes: i64,
@@ -152,7 +152,7 @@ pub struct LimitRequest {
     /// "pending", "approved" or "denied".
     pub status: String,
     pub admin_note: Option<String>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
 }
 
 /// Pending member content awaiting review.
@@ -165,7 +165,7 @@ pub struct ReviewItem {
     /// Empty for projects.
     pub version: String,
     pub owner: Option<String>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
 }
 
 /// TOTP state of a user.
@@ -193,8 +193,8 @@ pub struct ImportBatch {
     /// "web" or "cli".
     pub source: String,
     pub folder: String,
-    pub created_at: NaiveDateTime,
-    pub finished_at: Option<NaiveDateTime>,
+    pub created_at: PrimitiveDateTime,
+    pub finished_at: Option<PrimitiveDateTime>,
     pub total: i64,
     pub queued: i64,
     pub done: i64,
@@ -225,7 +225,7 @@ pub mod item {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AuditEntry {
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
     pub username: String,
     pub action: String,
     pub target: String,
@@ -245,7 +245,7 @@ pub struct Mirror {
     pub status: String,
     /// "admin", "discovered" or "federated".
     pub source: String,
-    pub last_checked_at: Option<NaiveDateTime>,
+    pub last_checked_at: Option<PrimitiveDateTime>,
     pub last_error: Option<String>,
-    pub created_at: NaiveDateTime,
+    pub created_at: PrimitiveDateTime,
 }

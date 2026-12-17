@@ -693,7 +693,7 @@ pub async fn second_factor_ok(st: &AppState, user_id: i64, code: &str) -> Result
         );
         return Ok(false);
     };
-    let now = chrono::Utc::now().timestamp();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
     match totp::verify(&secret, &digits, now, t.totp_last_step) {
         Some(step) => Ok(queries::claim_totp_step(&st.db, user_id, step).await?),
         None => Ok(false),

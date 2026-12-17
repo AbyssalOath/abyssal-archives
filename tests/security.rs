@@ -697,7 +697,7 @@ async fn totp_flow() {
     );
     let secret = filehost::totp::decrypt(&key, &sealed).unwrap();
     let code_at = |offset: i64| {
-        let step = (chrono::Utc::now().timestamp() / 30 + offset) as u64;
+        let step = (time::OffsetDateTime::now_utc().unix_timestamp() / 30 + offset) as u64;
         format!("{:06}", filehost::totp::hotp(&secret, step))
     };
     let confirm = c

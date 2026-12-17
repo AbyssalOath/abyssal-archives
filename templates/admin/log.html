@@ -9,7 +9,7 @@
   <tbody>
   {% for e in entries %}
   <tr>
-    <td>{{ e.created_at.format("%Y-%m-%d %H:%M UTC") }}</td>
+    <td>{{ e.created_at.minute_text() }}</td>
     <td>{{ e.username }}</td>
     <td>{{ e.action }}</td>
     <td><code>{{ e.target }}</code></td>

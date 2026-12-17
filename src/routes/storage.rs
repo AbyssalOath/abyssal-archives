@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::admin::audit;
 use super::auth::AdminUser;
+use crate::dates::DateText;
 use crate::db::queries;
 use crate::error::AppError;
 use crate::r2::{self, R2Settings};
@@ -82,7 +83,7 @@ async fn render_storage(st: &AppState, admin: &AdminUser, x: Extra) -> Result<Re
     let failures = queries::r2_failures(&st.db, &saved.target(), 20)
         .await?
         .into_iter()
-        .map(|(key, err, at)| (key, err, at.format("%Y-%m-%d %H:%M UTC").to_string()))
+        .map(|(key, err, at)| (key, err, at.minute_text()))
         .collect();
     let status = st.r2_status.lock().unwrap().clone();
     let mut l = st.layout("Download storage", Some(admin));
@@ -109,7 +110,7 @@ async fn render_storage(st: &AppState, admin: &AdminUser, x: Extra) -> Result<Re
         current: status.current.unwrap_or_default(),
         last_finished: status
             .last_finished
-            .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .map(|t| t.second_text())
             .unwrap_or_default(),
         last_result: status.last_result,
         failures,

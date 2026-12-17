@@ -111,7 +111,7 @@ mod tests {
             status: status.into(),
             error_message: None,
             torrent_infohash: None,
-            created_at: chrono::NaiveDateTime::default(),
+            created_at: time::PrimitiveDateTime::MIN,
         }
     }
 

@@ -4,7 +4,7 @@
 //! hashing job slots with imports. Results are kept in memory (shown on the
 //! admin dashboard) and logged; nothing is changed automatically.
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 use crate::db::queries;
 use crate::hashing::hash_reader;
@@ -13,8 +13,8 @@ use crate::state::AppState;
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub running: bool,
-    pub started: Option<DateTime<Utc>>,
-    pub finished: Option<DateTime<Utc>>,
+    pub started: Option<OffsetDateTime>,
+    pub finished: Option<OffsetDateTime>,
     pub checked: u64,
     pub total: u64,
     /// (file id, filename, problem)
@@ -30,7 +30,7 @@ pub fn start(st: &AppState) -> bool {
         }
         *r = Report {
             running: true,
-            started: Some(Utc::now()),
+            started: Some(OffsetDateTime::now_utc()),
             ..Default::default()
         };
     }
@@ -40,7 +40,7 @@ pub fn start(st: &AppState) -> bool {
         let problems = run(&st).await;
         let mut r = st.integrity.lock().unwrap();
         r.running = false;
-        r.finished = Some(Utc::now());
+        r.finished = Some(OffsetDateTime::now_utc());
         if problems.is_empty() {
             tracing::info!(checked = r.checked, "storage integrity check passed");
         } else {

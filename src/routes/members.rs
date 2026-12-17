@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::admin::{MemberCaps, audit, delete_objects, size_input};
 use super::auth::{Actor, AdminUser, hash_password, password_problem, valid_username};
 use crate::config::parse_size;
+use crate::dates::DateText;
 use crate::db::models::{LimitRequest, ReviewItem, UserRow, account, review};
 use crate::db::queries::{self, is_unique_violation};
 use crate::error::AppError;
@@ -257,7 +258,7 @@ fn user_view(st: &AppState, u: UserRow) -> UserView {
         is_admin: u.role == "admin",
         status: u.status,
         signup_note: u.signup_note.unwrap_or_default(),
-        created: u.created_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+        created: u.created_at.minute_text(),
         projects: u.projects,
         used: human_size(u64::try_from(u.used_bytes).unwrap_or(0)),
         upload_limit: effective(u.upload_limit_bytes, site.member_upload_limit),
@@ -282,7 +283,7 @@ fn request_view(r: LimitRequest) -> RequestView {
         quota_input: input(r.storage_quota_bytes),
         username: r.username,
         reason: r.reason,
-        created: r.created_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+        created: r.created_at.minute_text(),
     }
 }
 
@@ -582,7 +583,7 @@ async fn render_limits(
     let requests = all
         .into_iter()
         .map(|r| OwnRequestView {
-            created: r.created_at.format("%Y-%m-%d").to_string(),
+            created: r.created_at.day_text(),
             upload_limit: opt_size_text(r.upload_limit_bytes),
             storage_quota: opt_size_text(r.storage_quota_bytes),
             reason: r.reason,

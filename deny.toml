@@ -10,8 +10,6 @@ ignore = [
     # basic-toml, unmaintained: comes in through askama's build-time macros.
     # Drop this once askama no longer uses it.
     "RUSTSEC-2026-0374",
-    # chrono, unmaintained: temporary, until the code moves to `time`.
-    "RUSTSEC-2026-0543",
 ]
 
 [licenses]

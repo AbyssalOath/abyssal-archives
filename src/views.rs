@@ -4,7 +4,6 @@
 
 use askama::Template;
 use axum::response::{Html, IntoResponse, Response};
-use chrono::Datelike;
 
 use crate::error::AppError;
 use crate::routes::auth::Actor;
@@ -57,7 +56,7 @@ impl AppState {
             site: self.site(),
             title: title.into(),
             css_version: self.css_version.to_string(),
-            year: chrono::Utc::now().year(),
+            year: time::OffsetDateTime::now_utc().year(),
             nav: user.map(|u| Nav {
                 username: u.username.clone(),
                 csrf: u.csrf.clone(),
