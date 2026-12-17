@@ -4,7 +4,7 @@
 # next to each digest is informational.
 
 # ---- build ------------------------------------------------------------------
-FROM rust:1-trixie@sha256:6ff07edce8775d0f64be7aba9197229407301bddf2054d62c27b541a6238a181 AS builder
+FROM rust:1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS builder
 WORKDIR /build
 
 # Build dependencies first (cached until Cargo.toml/Cargo.lock change).
