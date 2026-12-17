@@ -1373,8 +1373,19 @@ async fn run_rehash(st: AppState, f: FileRow) {
                 tracing::error!(file_id = f.id, error = %e, "could not save recomputed hashes")
             }
         },
-        Err(msg) => {
+        Err(mut msg) => {
             tracing::warn!(file_id = f.id, error = %msg, "hash recompute failed");
+            // The sync keeps the copy of a damaged file: say where it is.
+            if let Some(url) = crate::r2::copy_url(&st, f.id).await {
+                let hint = format!(
+                    ". A copy uploaded earlier is still on R2 ({url}): download it, \
+                     compare its SHA-256 with the recorded one, then re-import it"
+                );
+                // Never store half a URL.
+                if msg.len() + hint.len() <= queries::MAX_FILE_ERROR {
+                    msg.push_str(&hint);
+                }
+            }
             if let Err(e) = queries::mark_failed(&st.db, f.id, &msg).await {
                 tracing::error!(file_id = f.id, error = %e, "could not mark recompute failed");
             }

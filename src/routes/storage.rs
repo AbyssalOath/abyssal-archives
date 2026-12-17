@@ -69,7 +69,8 @@ struct Extra {
 async fn render_storage(st: &AppState, admin: &AdminUser, x: Extra) -> Result<Response, AppError> {
     let saved = st.r2();
     let form = x.form.unwrap_or_else(|| saved.clone());
-    let wanted = queries::public_files_for_sync(&st.db).await?;
+    let mut wanted = queries::public_files_for_sync(&st.db).await?;
+    wanted.retain(|f| f.uploadable());
     let have = queries::r2_objects(&st.db, &saved.target()).await?;
     let wanted_ids: std::collections::HashSet<i64> = wanted.iter().map(|w| w.id).collect();
     let uploaded: Vec<_> = have

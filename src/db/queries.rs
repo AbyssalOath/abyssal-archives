@@ -1070,9 +1070,12 @@ pub async fn finish_import(
     Ok(res.rows_affected() == 1)
 }
 
+/// Longest message kept with a failed file.
+pub const MAX_FILE_ERROR: usize = 500;
+
 /// Marks a file failed with a short message (import or recompute).
 pub async fn mark_failed(db: &MySqlPool, id: i64, message: &str) -> Result<()> {
-    let message: String = message.chars().take(500).collect();
+    let message: String = message.chars().take(MAX_FILE_ERROR).collect();
     sqlx::query("UPDATE files SET status = 'failed', error_message = ? WHERE id = ?")
         .bind(message)
         .bind(id)
@@ -1450,6 +1453,14 @@ pub struct SyncFile {
     pub sha256: String,
     pub storage_backend: String,
     pub storage_key: String,
+    pub status: String,
+}
+
+impl SyncFile {
+    /// Can be copied to R2 now: stored, with its hash known and not in doubt.
+    pub fn uploadable(&self) -> bool {
+        self.status == status::READY && !self.sha256.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -1462,14 +1473,15 @@ pub struct R2Object {
     pub updated_at: chrono::NaiveDateTime,
 }
 
-/// Every published file (ready, approved release of an approved project).
+/// Every file of a published release (approved, of an approved project),
+/// whatever its status: an existing copy stays while its file is only being
+/// rehashed or was found damaged. Upload the `uploadable` ones.
 pub async fn public_files_for_sync(db: &MySqlPool) -> Result<Vec<SyncFile>> {
     sqlx::query_as(
         "SELECT f.id, p.slug, r.version, f.path, f.filename, f.size_bytes, f.sha256, \
-         f.storage_backend, f.storage_key FROM files f \
+         f.storage_backend, f.storage_key, f.status FROM files f \
          JOIN releases r ON r.id = f.release_id JOIN projects p ON p.id = r.project_id \
-         WHERE f.status = 'ready' AND f.sha256 <> '' \
-         AND r.review_status = 'approved' AND p.review_status = 'approved' \
+         WHERE r.review_status = 'approved' AND p.review_status = 'approved' \
          ORDER BY r.released_at DESC, f.path",
     )
     .fetch_all(db)

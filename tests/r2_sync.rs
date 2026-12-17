@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use common::{Client, Resp, csrf_from};
+use filehost::state::AppState;
 
 const PW: &str = "correct horse battery staple";
 
@@ -108,6 +110,55 @@ async fn save(c: &mut Client, csrf: &str, bucket: &str, url: &str) -> Resp {
     r
 }
 
+/// Runs one whole sync pass.
+async fn sync(c: &mut Client, csrf: &str, state: &AppState) {
+    // Twice: a pass that was already running may end first.
+    for _ in 0..2 {
+        state.r2_status.lock().unwrap().last_finished = None;
+        c.post_form("/admin/storage/sync", &[("csrf", csrf)]).await;
+        until("a sync pass ends", || {
+            state.r2_status.lock().unwrap().last_finished.is_some()
+        })
+        .await;
+    }
+}
+
+async fn file_state(state: &AppState, id: i64) -> (String, Option<String>) {
+    sqlx::query_as("SELECT status, error_message FROM files WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap()
+}
+
+/// Waits for a hash recompute; returns (status, error).
+async fn rehashed(state: &AppState, id: i64) -> (String, Option<String>) {
+    for _ in 0..2000 {
+        let now = file_state(state, id).await;
+        if now.0 != "hashing" {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("file {id} is still being hashed");
+}
+
+/// The stored object with exactly this content.
+fn stored_file(dir: &Path, data: &[u8]) -> PathBuf {
+    let mut dirs = vec![dir.join("storage")];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if std::fs::read(&path).unwrap() == data {
+                return path;
+            }
+        }
+    }
+    panic!("no stored file with that content");
+}
+
 #[test]
 fn r2_sync() {
     if std::env::var("TEST_DATABASE_URL").is_err() {
@@ -125,18 +176,18 @@ fn r2_sync() {
         let fake = FakeS3::default();
         let server: Router<()> = Router::new().fallback(s3).with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, server).await });
-        changing_the_bucket(fake).await;
+        sync_job(fake).await;
     });
 }
 
-async fn changing_the_bucket(fake: FakeS3) {
+async fn sync_job(fake: FakeS3) {
     let key = (
         "TOTP_ENCRYPTION_KEY",
         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=".to_string(),
     );
-    let (state, _dir) = common::test_state(&[key]).await.unwrap();
+    let (state, dir) = common::test_state(&[key]).await.unwrap();
     filehost::r2::spawn_worker(state.clone());
-    let app = filehost::app(state);
+    let app = filehost::app(state.clone());
     let mut c = Client::new(app.clone());
     let mut anon = Client::new(app);
     let pre = csrf_from(&c.get("/setup").await.text());
@@ -229,8 +280,73 @@ async fn changing_the_bucket(fake: FakeS3) {
     redirect(&mut anon, two).await;
     assert!(fake.has("bucket-a/demo/v1/two.iso"));
 
-    // ---- unpublishing still empties the current bucket
     redirect(&mut anon, one).await;
+
+    // ---- recomputing hashes never touches the copy
+    let uploads = fake.puts().len();
+    // With every job slot taken the file stays "hashing" during a sync.
+    let slots = state.job_slots.available_permits() as u32;
+    let busy = state
+        .job_slots
+        .clone()
+        .acquire_many_owned(slots)
+        .await
+        .unwrap();
+    c.post_form("/admin/files/1/rehash", &[("csrf", &csrf)])
+        .await;
+    assert_eq!(file_state(&state, 1).await.0, "hashing");
+    sync(&mut c, &csrf, &state).await;
+    assert!(
+        fake.has("bucket-a/demo/v1/one.iso"),
+        "deleted while hashing"
+    );
+    drop(busy);
+    assert_eq!(rehashed(&state, 1).await.0, "ready");
+    assert_eq!(
+        anon.get(one).await.location(),
+        "https://a.example.com/demo/v1/one.iso",
+        "redirected again at once"
+    );
+
+    // ---- nor does finding the local file damaged: the copy may be the only
+    //      good one left, so the admin is told where it is
+    let local = stored_file(dir.path(), b"one");
+    std::fs::write(&local, b"0ne").unwrap();
+    c.post_form("/admin/files/1/rehash", &[("csrf", &csrf)])
+        .await;
+    let (status, error) = rehashed(&state, 1).await;
+    assert_eq!(status, "failed");
+    let error = error.unwrap();
+    assert!(
+        error.contains("https://a.example.com/demo/v1/one.iso"),
+        "{error}"
+    );
+    sync(&mut c, &csrf, &state).await;
+    assert!(
+        fake.has("bucket-a/demo/v1/one.iso"),
+        "the good copy is gone"
+    );
+    assert_eq!(anon.get(one).await.status, StatusCode::NOT_FOUND);
+    // Repaired: usable again without another upload.
+    std::fs::write(&local, b"one").unwrap();
+    c.post_form("/admin/files/1/rehash", &[("csrf", &csrf)])
+        .await;
+    assert_eq!(rehashed(&state, 1).await, ("ready".to_string(), None));
+    assert!(
+        anon.get(one)
+            .await
+            .location()
+            .starts_with("https://a.example.com/")
+    );
+    sync(&mut c, &csrf, &state).await;
+    assert_eq!(fake.puts().len(), uploads, "nothing was uploaded again");
+
+    // ---- unpublishing still empties the current bucket, damaged files
+    //      included
+    std::fs::write(stored_file(dir.path(), b"two"), b"tw0").unwrap();
+    c.post_form("/admin/files/2/rehash", &[("csrf", &csrf)])
+        .await;
+    assert_eq!(rehashed(&state, 2).await.0, "failed");
     c.post_form(
         "/admin/releases/1/review",
         &[("csrf", &csrf), ("decision", "reject")],

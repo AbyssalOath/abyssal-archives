@@ -21,7 +21,7 @@
 //! Requests are signed with AWS Signature Version 4 (R2 speaks the S3 API),
 //! implemented here on top of reqwest instead of pulling in an AWS SDK.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -746,29 +746,27 @@ pub fn spawn_worker(st: AppState) {
 async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String, String> {
     let client = Client::new(s)?;
     let db_err = |e: sqlx::Error| e.to_string();
-    let wanted = queries::public_files_for_sync(&st.db)
+    let public = queries::public_files_for_sync(&st.db)
         .await
         .map_err(db_err)?;
     // Recorded with every upload, so one that ends after the bucket was
     // changed still counts for the bucket it went to.
     let target = s.target();
     let have = queries::r2_objects(&st.db, &target).await.map_err(db_err)?;
-    let wanted_by_id: HashMap<i64, &queries::SyncFile> = wanted.iter().map(|w| (w.id, w)).collect();
+    let public_ids: HashSet<i64> = public.iter().map(|f| f.id).collect();
     let key_for = |w: &queries::SyncFile| object_key(&w.slug, &w.version, &w.path);
 
-    // 1. Objects whose file is gone or no longer public. Keys still used by
-    //    another uploaded file (deleted and re-imported at the same path)
-    //    are left alone.
-    let live_keys: std::collections::HashSet<String> = have
+    // 1. Objects whose file is gone or no longer published. Not those of a
+    //    file being rehashed or found damaged: the copy may be the only good
+    //    one left. Keys still used by another uploaded file (deleted and
+    //    re-imported at the same path) are left alone.
+    let live_keys: HashSet<String> = have
         .iter()
-        .filter(|o| wanted_by_id.contains_key(&o.file_id))
+        .filter(|o| public_ids.contains(&o.file_id))
         .map(|o| o.object_key.clone())
         .collect();
     let mut removed = 0;
-    for o in have
-        .iter()
-        .filter(|o| !wanted_by_id.contains_key(&o.file_id))
-    {
+    for o in have.iter().filter(|o| !public_ids.contains(&o.file_id)) {
         if !live_keys.contains(&o.object_key)
             && o.status == "uploaded"
             && let Err(e) = client.delete_object(&o.object_key).await
@@ -792,7 +790,7 @@ async fn sync_once(st: &AppState, s: &R2Settings, force: bool) -> Result<String,
         have.iter().map(|o| (o.file_id, o)).collect();
     let now = chrono::Utc::now().naive_utc();
     let (mut uploaded, mut failed) = (0, 0);
-    for w in &wanted {
+    for w in public.iter().filter(|f| f.uploadable()) {
         let key = key_for(w);
         let old = have_by_id.get(&w.id);
         let needed = match old {
@@ -886,6 +884,16 @@ pub async fn redirect_target(st: &AppState, file_id: i64) -> Option<String> {
             None
         }
     }
+}
+
+/// The public URL of this file's copy, whether or not downloads are served
+/// from R2 (for an administrator whose stored file is damaged).
+pub async fn copy_url(st: &AppState, file_id: i64) -> Option<String> {
+    let s = st.r2();
+    let copy = queries::r2_object(&st.db, &s.target(), file_id)
+        .await
+        .ok()??;
+    (copy.status == "uploaded").then(|| s.public_object_url(&copy.object_key))
 }
 
 /// Wakes the sync job (after publishing changes, deletions and imports).

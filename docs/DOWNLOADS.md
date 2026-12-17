@@ -157,6 +157,13 @@ How it works here:
   bucket within seconds (the job wakes on every publishing change, deletion
   and import, and checks every minute anyway). R2 objects are public, so
   only published files are ever there.
+- **Recompute hashes** leaves the copy alone. If it finds this server's file
+  damaged, the file is marked failed and its download link answers 404, but
+  the copy stays in the bucket and the error message links to it. To repair:
+  download the copy, compare its SHA-256 with the one on the Files page, and
+  import it again at the same path (mark it recommended again if it was, and
+  its download count starts over). Deleting the failed file instead deletes
+  the copy too.
 - With **Serve downloads from R2** on, every stable URL
   (`/p/<project>/<version>/<path>`, `/download/<id>`) answers with **one**
   `302` redirect (never cached) to the R2 copy, once that copy is uploaded;

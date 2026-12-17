@@ -77,6 +77,7 @@
         <span class="file-meta">Recomputing hashes… this page refreshes every 5 seconds.</span>
         {% else %}
         <span class="file-meta error-text">{{ f.error_message }}</span>
+        {% if !f.sha256.is_empty() %}<span class="file-hash">Recorded SHA-256 <code class="hash">{{ f.sha256 }}</code></span>{% endif %}
         {% endif %}
       </div>
       {% if f.status != "importing" && f.status != "hashing" %}

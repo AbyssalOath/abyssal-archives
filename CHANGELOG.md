@@ -30,3 +30,6 @@ Notable changes to this project, newest first.
   redirected to the new bucket although the files had never been copied there.
   Now each file is served from this server until its copy is in the new
   bucket. This adds a database migration.
+- "Recompute hashes" no longer deletes a file's copy on R2 to upload it again.
+  If the server's own file turns out to be damaged, the copy is kept and the
+  error message says where it is. Before, that good copy was deleted too.
