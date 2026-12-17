@@ -331,6 +331,127 @@ async fn release_features() {
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
+    // ---- an unfinished newer release does not take over "latest"
+    let sanctum = project_id(&db, "sanctum").await;
+    let r = c
+        .post_form(
+            &format!("/admin/projects/{sanctum}/releases"),
+            &[
+                ("csrf", &csrf),
+                ("version", "v0.2.0"),
+                ("released_at", "2099-01-01"),
+            ],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text());
+    let next: i64 = sqlx::query_scalar("SELECT id FROM releases WHERE version = 'v0.2.0'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    let old_iso = "/p/sanctum/v0.1.0/sanctum-v0.1.0.iso";
+    // Created, still empty: everything keeps pointing at v0.1.0.
+    assert_eq!(
+        anon.get("/p/sanctum/latest").await.location(),
+        "/p/sanctum/v0.1.0"
+    );
+    assert_eq!(
+        anon.get("/p/sanctum/latest/download").await.location(),
+        old_iso
+    );
+    let badge = "<span class=\"badge\">Latest</span>";
+    let home = anon.get("/").await.text();
+    assert!(home.contains("Latest: <span class=\"badge\">v0.1.0</span>"));
+    let page = anon.get("/p/sanctum").await.text();
+    assert!(page.contains(&format!(">v0.1.0</a> {badge}")), "{page}");
+    assert!(page.contains(">v0.2.0</a></h3>"), "listed, not latest");
+    assert!(!anon.get("/p/sanctum/v0.2.0").await.text().contains(badge));
+    assert!(anon.get("/p/sanctum/v0.1.0").await.text().contains(badge));
+    // With a file it is the latest release, but the download link keeps
+    // working from v0.1.0 until a file is recommended. The admin is told.
+    let files_page = format!("/admin/releases/{next}/files");
+    let hint = "No recommended file";
+    assert!(!c.get(&files_page).await.text().contains(hint), "empty");
+    c.post_multipart(
+        &format!("/admin/releases/{next}/upload"),
+        &csrf,
+        "new.iso",
+        b"new",
+    )
+    .await;
+    assert_eq!(
+        anon.get("/p/sanctum/latest").await.location(),
+        "/p/sanctum/v0.2.0"
+    );
+    assert_eq!(
+        anon.get("/p/sanctum/latest/download").await.location(),
+        old_iso
+    );
+    assert!(c.get(&files_page).await.text().contains(hint));
+    let new_id: i64 = sqlx::query_scalar("SELECT id FROM files WHERE release_id = ?")
+        .bind(next)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    c.post_form(
+        &format!("/admin/files/{new_id}/recommend"),
+        &[("csrf", &csrf)],
+    )
+    .await;
+    assert_eq!(
+        anon.get("/p/sanctum/latest/download").await.location(),
+        "/p/sanctum/v0.2.0/new.iso"
+    );
+    assert!(!c.get(&files_page).await.text().contains(hint));
+    // Recomputing hashes hides the file for a while; that must not hand out
+    // the older version as the latest.
+    let set_status = async |status: &str| {
+        sqlx::query("UPDATE files SET status = ? WHERE id = ?")
+            .bind(status)
+            .bind(new_id)
+            .execute(&db)
+            .await
+            .unwrap();
+    };
+    set_status("hashing").await;
+    assert_eq!(
+        anon.get("/p/sanctum/latest").await.location(),
+        "/p/sanctum/v0.2.0"
+    );
+    assert_eq!(
+        anon.get("/p/sanctum/latest/download").await.status,
+        StatusCode::NOT_FOUND
+    );
+    set_status("ready").await;
+    // The rest of this test works on v0.1.0 alone.
+    let r = c
+        .post_form(
+            &format!("/admin/releases/{next}/delete"),
+            &[("csrf", &csrf), ("typed", "v0.2.0")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        anon.get("/p/sanctum/latest/download").await.location(),
+        old_iso
+    );
+    // A project with nothing but an empty release still has a latest page.
+    c.post_form(
+        "/admin/projects",
+        &[("csrf", &csrf), ("name", "Fresh"), ("slug", "fresh")],
+    )
+    .await;
+    let fresh = project_id(&db, "fresh").await;
+    c.post_form(
+        &format!("/admin/projects/{fresh}/releases"),
+        &[("csrf", &csrf), ("version", "1.0")],
+    )
+    .await;
+    assert_eq!(anon.get("/p/fresh/latest").await.location(), "/p/fresh/1.0");
+    assert_eq!(
+        anon.get("/p/fresh/latest/download").await.status,
+        StatusCode::NOT_FOUND
+    );
+
     // ---- files.json matches the files
     let r = anon.get("/p/sanctum/v0.1.0/files.json").await;
     assert_eq!(r.status, StatusCode::OK);

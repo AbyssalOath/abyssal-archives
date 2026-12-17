@@ -10,8 +10,8 @@
 | `/p/<project>/<version>/SHA256SUMS`, `SHA512SUMS` | checksums of every file, by path |
 | `/p/<project>/<version>/SHA256SUMS.asc` | detached signature, when published (docs/VERIFYING.md) |
 | `/p/<project>/<version>/files.json` | path, size, SHA-256, SHA-512 and URL of every file |
-| `/p/<project>/latest` | redirects to the newest published release's page |
-| `/p/<project>/latest/download` | redirects (once) to that release's **recommended** file |
+| `/p/<project>/latest` | redirects to the page of the newest published release that has files |
+| `/p/<project>/latest/download` | redirects (once) to the newest **recommended** file |
 | `/download/<id>` | older per-file links; keep working |
 
 File URLs are plain `GET`s: no tokens, no cookies, no JavaScript, no
@@ -38,8 +38,17 @@ logged). "latest" is reserved and cannot be used as a version name.
 **Recommended file:** on the release's Files page in the admin, **Mark
 recommended** on one file (for Sanctum, the `-secureboot.iso`). It is shown
 first with a "Recommended" badge, gets a big download button on the release
-page, and is what `/latest/download` serves. A release without one makes
-`/latest/download` answer 404 with an explanation.
+page, and is what `/latest/download` serves.
+
+**While you prepare a new release**, the "latest" links keep working:
+
+- `/latest`, the "Latest" badge and the home page skip a release without
+  files. It is still public and listed on the project page.
+- `/latest/download` stays on the previous recommended file until you mark
+  one in the new release. If you forget, visitors keep getting the older
+  version; the release's Files page says so.
+- It answers 404 with an explanation when no published release has a
+  recommended file, or for a moment while that file's hashes are recomputed.
 
 **Unpublishing** a release (Publishing box on its Files page) makes all of
 the URLs above answer 404 for it, but keeps every file; publishing it again

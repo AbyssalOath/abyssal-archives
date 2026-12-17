@@ -10,12 +10,12 @@
   <p class="muted">No releases yet.</p>
   {% endif %}
   {% for r in releases %}
-  <section class="card release{% if loop.first %} release-latest glow{% endif %}" aria-labelledby="rel-{{ loop.index }}">
+  <section class="card release{% if r.version == latest %} release-latest glow{% endif %}" aria-labelledby="rel-{{ loop.index }}">
     <header class="release-head">
-      <h3 id="rel-{{ loop.index }}"><a href="{{ r.page_url }}">{{ r.version }}</a>{% if loop.first %} <span class="badge">Latest</span>{% endif %}</h3>
+      <h3 id="rel-{{ loop.index }}"><a href="{{ r.page_url }}">{{ r.version }}</a>{% if r.version == latest %} <span class="badge">Latest</span>{% endif %}</h3>
       <time datetime="{{ r.date }}" class="muted">{{ r.date }}</time>
     </header>
-    {% if loop.first && !r.notes_html.is_empty() %}<div class="prose">{{ r.notes_html|safe }}</div>{% endif %}
+    {% if r.version == latest && !r.notes_html.is_empty() %}<div class="prose">{{ r.notes_html|safe }}</div>{% endif %}
     {% if r.file_count == 0 %}
     <p class="muted">No files in this release yet.</p>
     {% else %}
@@ -27,14 +27,14 @@
     {% for d in r.folders %}
     <p class="folder-summary"><a href="{{ r.page_url }}">{{ d.name }}/</a> <span class="muted">{{ d.files }} files, {{ d.size }}</span></p>
     {% endfor %}
-    <p><a class="btn" href="{{ r.page_url }}">Release page: {% if loop.first %}notes and {% endif %}all {{ r.file_count }} files ({{ r.total_size }})</a></p>
+    <p><a class="btn" href="{{ r.page_url }}">Release page: {% if r.version == latest %}notes and {% endif %}all {{ r.file_count }} files ({{ r.total_size }})</a></p>
     {% include "_checksums.html" %}
     {% endif %}
   </section>
   {% endfor %}
   {% if !releases.is_empty() %}
   <p class="muted">Always the newest: <a href="/p/{{ slug }}/latest">/p/{{ slug }}/latest</a> (release page) and
-    <a href="/p/{{ slug }}/latest/download">/p/{{ slug }}/latest/download</a> (its recommended file).</p>
+    <a href="/p/{{ slug }}/latest/download">/p/{{ slug }}/latest/download</a> (the newest recommended file).</p>
   {% endif %}
 </article>
 {% endblock %}

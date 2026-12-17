@@ -1,7 +1,7 @@
 //! All SQL lives here, grouped by table.
 
-// Only the fixed FILE_COLUMNS constant is ever formatted into SQL; all
-// values are bound parameters.
+// Only fixed constants (column lists, LATEST_FIRST) are ever formatted into
+// SQL; all values are bound parameters.
 use sqlx::{AssertSqlSafe, MySqlExecutor, MySqlPool, Result};
 
 use super::models::*;
@@ -12,6 +12,13 @@ const RELEASE_COLUMNS: &str = "r.id, r.project_id, r.version, r.notes_md, r.rele
 
 const FILE_COLUMNS: &str = "id, release_id, filename, path, size_bytes, sha256, sha512, storage_backend, \
      storage_key, download_count, status, error_message, torrent_infohash, created_at";
+
+/// Order for picking the latest of releases `r`: the newest with files. An
+/// empty one (just created, upload still to come) only counts when no release
+/// has any. Files being rehashed count: they are back in a moment, and an
+/// older release must not be called the latest meanwhile.
+const LATEST_FIRST: &str = "EXISTS (SELECT 1 FROM files f WHERE f.release_id = r.id \
+     AND f.status IN ('ready', 'hashing')) DESC, r.released_at DESC, r.id DESC";
 
 /// True if the error is a unique-key violation (duplicate slug/version).
 pub fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -551,13 +558,13 @@ pub async fn delete_expired_sessions(db: &MySqlPool, idle_secs: u64) -> Result<u
 
 /// Public home page: approved projects, latest approved release.
 pub async fn list_projects(db: &MySqlPool) -> Result<Vec<ProjectListItem>> {
-    sqlx::query_as(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT p.id, p.slug, p.name, p.summary, \
            (SELECT r.version FROM releases r WHERE r.project_id = p.id \
             AND r.review_status = 'approved' \
-            ORDER BY r.released_at DESC, r.id DESC LIMIT 1) AS latest_version \
-         FROM projects p WHERE p.review_status = 'approved' ORDER BY p.name",
-    )
+            ORDER BY {LATEST_FIRST} LIMIT 1) AS latest_version \
+         FROM projects p WHERE p.review_status = 'approved' ORDER BY p.name"
+    )))
     .fetch_all(db)
     .await
 }
@@ -814,11 +821,25 @@ pub async fn set_release_review(
     Ok(())
 }
 
-/// The newest published release of a published project (by release date,
-/// then creation).
+/// The latest published release of a published project (see LATEST_FIRST).
 pub async fn latest_public_release(db: &MySqlPool, slug: &str) -> Result<Option<Release>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {RELEASE_COLUMNS} FROM releases r JOIN projects p ON p.id = r.project_id \
+         WHERE p.slug = ? AND p.review_status = 'approved' AND r.review_status = 'approved' \
+         ORDER BY {LATEST_FIRST} LIMIT 1"
+    )))
+    .bind(slug)
+    .fetch_optional(db)
+    .await
+}
+
+/// The newest published release with a recommended file: what
+/// /latest/download serves. Can be older than the latest release while that
+/// one is still being prepared, so the link never breaks in between.
+pub async fn latest_recommended_release(db: &MySqlPool, slug: &str) -> Result<Option<Release>> {
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {RELEASE_COLUMNS} FROM releases r JOIN projects p ON p.id = r.project_id \
+         JOIN files f ON f.id = r.recommended_file_id AND f.status IN ('ready', 'hashing') \
          WHERE p.slug = ? AND p.review_status = 'approved' AND r.review_status = 'approved' \
          ORDER BY r.released_at DESC, r.id DESC LIMIT 1"
     )))

@@ -18,3 +18,11 @@ Notable changes to this project, newest first.
 
 - CI also runs every Monday, so new security advisories are noticed without a
   push.
+- `/p/<project>/latest/download` serves the newest recommended file, even if a
+  newer release has none yet. Before, it answered 404 in that case. The
+  release's Files page says when this applies.
+
+### Fixed
+
+- Creating a new release no longer breaks the "latest" links. `/latest`, the
+  "Latest" badge and the home page skip a release until it has files.

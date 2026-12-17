@@ -14,6 +14,8 @@
 {% if let Some(n) = release.review_note %}<p class="alert alert-error">Administrator's note: {{ n }}</p>{% endif %}
 {% if !published %}<p class="muted">Not public yet{% if project.review_status != "approved" %} (the project is not published){% endif %}:
   download links below work only for {% if l.is_admin() %}administrators and the owner{% else %}you and the administrators{% endif %}.</p>{% endif %}
+{% if published && !tree.is_empty() && release.recommended_file_id.is_none() %}<p class="muted">No recommended file: <code>/p/{{ project.slug }}/latest/download</code>
+  serves the newest release that has one. Use <strong>Mark recommended</strong> below to switch it to this release.</p>{% endif %}
 {% include "admin/_usage.html" %}
 {% if l.is_admin() %}
 <section class="card">

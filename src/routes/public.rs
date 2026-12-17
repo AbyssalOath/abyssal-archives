@@ -274,6 +274,8 @@ struct ProjectTemplate {
     summary: String,
     description_html: String,
     releases: Vec<ReleaseView>,
+    /// Version of the latest release; not always the first one listed.
+    latest: String,
 }
 
 async fn project(
@@ -284,6 +286,10 @@ async fn project(
         .await?
         .ok_or(AppError::NotFound)?;
     let releases = queries::list_public_releases(&st.db, p.id).await?;
+    let latest = queries::latest_public_release(&st.db, &slug)
+        .await?
+        .map(|r| r.version)
+        .unwrap_or_default();
     let mut files = queries::ready_files_for_project(&st.db, p.id).await?;
     let mirrors = public_mirrors(&st, p.id).await?;
     let releases = releases
@@ -304,6 +310,7 @@ async fn project(
         summary: p.summary,
         description_html: markdown::render(&p.description_md),
         releases,
+        latest,
     })
 }
 
@@ -359,7 +366,7 @@ async fn release_page(
     })
 }
 
-/// /p/<project>/latest: the newest published release's page.
+/// /p/<project>/latest: the page of the newest published release with files.
 async fn latest_release(
     State(st): State<AppState>,
     Path(slug): Path<String>,
@@ -372,21 +379,26 @@ async fn latest_release(
 }
 
 /// /p/<project>/latest/download: one redirect to the stable URL of the
-/// newest release's recommended file (so clients save it under its real
-/// name and version).
+/// newest recommended file (so clients save it under its real name and
+/// version).
 async fn latest_download(
     State(st): State<AppState>,
     Path(slug): Path<String>,
 ) -> Result<Response, AppError> {
-    let r = queries::latest_public_release(&st.db, &slug)
+    if queries::latest_public_release(&st.db, &slug)
         .await?
-        .ok_or(AppError::NotFound)?;
+        .is_none()
+    {
+        return Err(AppError::NotFound);
+    }
     let missing = || {
         AppError::NotFoundMsg(format!(
-            "Release {} has no recommended file yet; see /p/{slug}/latest for its files.",
-            r.version
+            "No recommended file is available right now; see /p/{slug}/latest for the files."
         ))
     };
+    let r = queries::latest_recommended_release(&st.db, &slug)
+        .await?
+        .ok_or_else(missing)?;
     let file_id = r.recommended_file_id.ok_or_else(missing)?;
     let f = queries::get_public_file(&st.db, file_id)
         .await?
