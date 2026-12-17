@@ -351,6 +351,73 @@ async fn members() {
     );
     assert!(anon.get("/").await.text().contains("Alice Spin"));
 
+    // ---- uploads into a published release never skip review
+    let upload_url = format!("/my/releases/{release_id}/upload");
+    // A refused file changes nothing: the release stays published.
+    let r = alice
+        .post_files(&upload_url, &acsrf, &[("spin.iso", b"again")])
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        anon.get(&format!("/download/{file_id}")).await.status,
+        StatusCode::OK,
+        "nothing was added, so nothing needs a review"
+    );
+    // The second file is refused, but the first one was stored: the release
+    // must be waiting for review although the request failed.
+    let r = alice
+        .post_files(
+            &upload_url,
+            &acsrf,
+            &[("extra.bin", b"unreviewed"), ("spin.iso", b"again")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let extra_id: i64 =
+        sqlx::query_scalar("SELECT id FROM files WHERE release_id = ? AND path = 'extra.bin'")
+            .bind(release_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    for id in [extra_id, file_id] {
+        assert_eq!(
+            anon.get(&format!("/download/{id}")).await.status,
+            StatusCode::NOT_FOUND,
+            "file {id} is public without review"
+        );
+    }
+    assert!(
+        admin
+            .get("/admin/review")
+            .await
+            .text()
+            .contains("Alice Spin")
+    );
+    // Reviewed again: both are public.
+    admin
+        .post_form(
+            &format!("/admin/releases/{release_id}/review"),
+            &[("csrf", &csrf), ("decision", "approve")],
+        )
+        .await;
+    assert_eq!(
+        anon.get(&format!("/download/{extra_id}")).await.status,
+        StatusCode::OK
+    );
+    // An admin's upload needs no review.
+    let r = admin
+        .post_files(
+            &format!("/admin/releases/{release_id}/upload"),
+            &csrf,
+            &[("admin.txt", b"from the admin")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        anon.get(&format!("/download/{file_id}")).await.status,
+        StatusCode::OK
+    );
+
     // A member's change goes back for review (and off the public site).
     let r = alice
         .post_form(

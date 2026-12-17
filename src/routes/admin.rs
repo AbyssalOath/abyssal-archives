@@ -1624,7 +1624,9 @@ async fn upload_files(
                     hasher.finish()
                 };
 
-                let inserted = queries::insert_file(
+                // Per file, not once at the end: a later file may fail the
+                // request, and an admin may approve the release meanwhile.
+                let inserted = queries::insert_file_for_review(
                     &st.db,
                     &NewFile {
                         release_id,
@@ -1637,6 +1639,7 @@ async fn upload_files(
                         storage_key: &key,
                         status: status::READY,
                     },
+                    member_review(&st, &actor),
                 )
                 .await;
                 if let Err(e) = inserted {
@@ -1669,9 +1672,6 @@ async fn upload_files(
             Some("Choose a file to upload.".into()),
         )
         .await;
-    }
-    if let Some(review) = member_review(&st, &actor) {
-        queries::set_release_review(&st.db, release_id, review, None).await?;
     }
     Ok(files_redirect(&actor, release_id, "uploaded"))
 }

@@ -134,6 +134,11 @@ impl Client {
         filename: &str,
         data: &[u8],
     ) -> Resp {
+        self.post_files(uri, csrf, &[(filename, data)]).await
+    }
+
+    /// Several files in one request, like a multi-file picker.
+    pub async fn post_files(&mut self, uri: &str, csrf: &str, files: &[(&str, &[u8])]) -> Resp {
         let boundary = "XtestBOUNDARYx";
         let mut body = Vec::new();
         body.extend_from_slice(
@@ -142,15 +147,18 @@ impl Client {
             )
             .as_bytes(),
         );
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
-                 Content-Type: application/octet-stream\r\n\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(data);
-        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        for (filename, data) in files {
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
+                     Content-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(data);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
         let req = Request::post(uri)
             .header(
                 header::CONTENT_TYPE,

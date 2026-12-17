@@ -2,7 +2,7 @@
 
 // Only the fixed FILE_COLUMNS constant is ever formatted into SQL; all
 // values are bound parameters.
-use sqlx::{AssertSqlSafe, MySqlPool, Result};
+use sqlx::{AssertSqlSafe, MySqlExecutor, MySqlPool, Result};
 
 use super::models::*;
 
@@ -800,7 +800,7 @@ pub async fn update_release(
 }
 
 pub async fn set_release_review(
-    db: &MySqlPool,
+    db: impl MySqlExecutor<'_>,
     id: i64,
     status: &str,
     note: Option<&str>,
@@ -989,6 +989,27 @@ pub struct NewFile<'a> {
 }
 
 pub async fn insert_file(db: &MySqlPool, f: &NewFile<'_>) -> Result<i64> {
+    insert_file_with(db, f).await
+}
+
+/// Adds a file and sends its release to `review` (None = unchanged) in one
+/// transaction: the file is never visible in a still approved release, and a
+/// refused insert (path taken) leaves the review state alone.
+pub async fn insert_file_for_review(
+    db: &MySqlPool,
+    f: &NewFile<'_>,
+    review: Option<&str>,
+) -> Result<i64> {
+    let mut tx = db.begin().await?;
+    if let Some(status) = review {
+        set_release_review(&mut *tx, f.release_id, status, None).await?;
+    }
+    let id = insert_file_with(&mut *tx, f).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+async fn insert_file_with(db: impl MySqlExecutor<'_>, f: &NewFile<'_>) -> Result<i64> {
     let res = sqlx::query(
         "INSERT INTO files (release_id, filename, path, size_bytes, sha256, sha512, storage_backend, storage_key, status) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

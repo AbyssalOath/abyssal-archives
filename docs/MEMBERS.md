@@ -70,6 +70,9 @@ published". While on:
 - a member's edit of a project or release, and every upload into a release,
   sends it back to **awaiting review** (off the public site until approved
   again). Deleting files does not;
+- in an upload of several files, each stored file does this on its own, so it
+  also applies when a later file is refused and the upload ends with an
+  error. An upload that stores nothing leaves the release as it was;
 - Admin → Review lists everything waiting. "Check and decide" opens the
   project or release; the admin can download the files there (not counted
   as downloads), then **Publish** or **Do not publish** with an optional
