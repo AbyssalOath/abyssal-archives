@@ -60,6 +60,7 @@ async fn admin_command(args: &[String]) -> ExitCode {
                  TOTP secret, passkeys and recovery codes, and signs those users out.";
     match args.first().map(String::as_str) {
         Some("reset-2fa") => {}
+        Some("after-restore") => return after_restore_command(args.get(1)).await,
         _ => {
             eprintln!("{usage}");
             return ExitCode::FAILURE;
@@ -96,6 +97,46 @@ async fn admin_command(args: &[String]) -> ExitCode {
         }
         Err(e) => {
             eprintln!("reset-2fa failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `filehost admin after-restore <backup name>`, only for scripts/restore.sh:
+/// updates a restored database and cleans it up ([`filehost::restore`]).
+async fn after_restore_command(backup: Option<&String>) -> ExitCode {
+    let result = async {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)?;
+        let replaced = filehost::restore::Replaced::parse(&text).map_err(anyhow::Error::msg)?;
+        let config = Config::from_env().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let db = filehost::db::connect_and_migrate(&config.database_url).await?;
+        let r2 = filehost::restore::after_restore(&db, &replaced).await?;
+        let backup = backup.map_or("", String::as_str);
+        filehost::audit::command(&db, "restore-backup", backup, None).await;
+        Ok::<_, anyhow::Error>(r2)
+    }
+    .await;
+    match result {
+        Ok(r2) => {
+            use filehost::restore::R2;
+            println!("Everyone has been signed out.");
+            match r2 {
+                R2::Unused => {}
+                R2::Connected(0) => println!("Cloudflare R2: every copy still matches."),
+                R2::Connected(n) => println!(
+                    "Cloudflare R2: {n} file(s) will be uploaded again; until then this server serves them."
+                ),
+                R2::Disconnected => println!(
+                    "Cloudflare R2 is disconnected here, so a copy of the site cannot change the\n\
+                     real one's bucket. If this IS the real site now, enter the secret access key\n\
+                     again at /admin/storage and turn uploads and serving back on."
+                ),
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("after-restore failed: {e}");
             ExitCode::FAILURE
         }
     }

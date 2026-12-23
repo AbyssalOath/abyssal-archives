@@ -4,7 +4,7 @@ set -e # exit immediately if any command fails
 # Backs up the database (mariadb-dump through the compose service) and the
 # configuration (.env, Caddyfile, compose override files, qBittorrent's
 # config if readable) -- NOT the file storage (back that up separately, see
-# docs/BACKUP.md). Output files are mode 600. Restore: docs/BACKUP.md.
+# docs/BACKUP.md). Output files are mode 600. Restore: scripts/restore.sh.
 #
 #   scripts/backup.sh
 #   BACKUP_DIR=/srv/backups scripts/backup.sh
@@ -14,7 +14,16 @@ set -e # exit immediately if any command fails
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/lib/env.sh
 source scripts/lib/env.sh
+# shellcheck source=scripts/lib/db.sh
+source scripts/lib/db.sh
 umask 077
+
+# Asked for encryption: never fall back to a readable backup.
+if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then need=age; elif [ -n "${BACKUP_GPG_RECIPIENT:-}" ]; then need=gpg; else need=""; fi
+if [ -n "$need" ] && ! command -v "$need" > /dev/null; then
+        echo "Encryption is set up, but '${need}' is not installed. Nothing was backed up."
+        exit 1
+fi
 
 if [ ! -f .env ]; then
         echo "No .env here -- nothing to back up."
@@ -41,16 +50,17 @@ for forbidden in "$(env_get STORAGE_HOST_PATH)" "$(env_get INCOMING_HOST_PATH)" 
 done
 
 ts="$(date +%Y%m%d-%H%M%S)"
+while compgen -G "${out_abs}/*-${ts}.*" > /dev/null; do
+        sleep 1 # never overwrite another backup
+        ts="$(date +%Y%m%d-%H%M%S)"
+done
 db_file="${out_abs}/db-${ts}.sql"
 cfg_file="${out_abs}/config-${ts}.tar.gz"
+sum_file="${out_abs}/backup-${ts}.sha256"
 
 echo "Dumping the database..."
-docker compose exec -T mariadb sh -c \
-        'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb-dump -uroot --single-transaction --routines --triggers "$MARIADB_DATABASE"' \
-        > "$db_file"
-if [ ! -s "$db_file" ]; then
-        rm -f "$db_file"
-        echo "The database dump is empty -- is the stack running (docker compose ps)?"
+if ! db_dump "$db_file"; then
+        echo "The database dump failed -- is the stack running (docker compose ps)?"
         exit 1
 fi
 
@@ -68,22 +78,29 @@ fi
 tar -czf "$cfg_file" "${cfg_items[@]}"
 chmod 600 "$db_file" "$cfg_file"
 
+# Encrypts one file if a recipient is set, prints its final name, and adds it
+# to the checksum list that restore.sh checks.
 encrypt() {
         local f="$1"
-        if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && command -v age > /dev/null; then
-                age -r "$BACKUP_AGE_RECIPIENT" -o "${f}.age" "$f" && rm -f "$f" && chmod 600 "${f}.age"
-                echo "  ${f}.age"
-        elif [ -n "${BACKUP_GPG_RECIPIENT:-}" ] && command -v gpg > /dev/null; then
-                gpg --batch --yes --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "${f}.gpg" "$f" && rm -f "$f" && chmod 600 "${f}.gpg"
-                echo "  ${f}.gpg"
-        else
-                echo "  ${f}"
+        if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+                age -r "$BACKUP_AGE_RECIPIENT" -o "${f}.age" "$f"
+                rm -f "$f"
+                f="${f}.age"
+        elif [ -n "${BACKUP_GPG_RECIPIENT:-}" ]; then
+                gpg --batch --yes --encrypt --recipient "$BACKUP_GPG_RECIPIENT" --output "${f}.gpg" "$f"
+                rm -f "$f"
+                f="${f}.gpg"
         fi
+        chmod 600 "$f"
+        (cd "$out_abs" && sha256sum "$(basename "$f")") >> "$sum_file"
+        echo "  ${f}"
 }
 
 echo "Backup written:"
 encrypt "$db_file"
 encrypt "$cfg_file"
+echo "  ${sum_file}"
+echo "Restore it with: scripts/restore.sh ${ts}"
 if [ -z "${BACKUP_AGE_RECIPIENT:-}${BACKUP_GPG_RECIPIENT:-}" ]; then
         echo ""
         echo "WARNING: not encrypted. The config archive contains .env (database passwords,"

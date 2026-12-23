@@ -25,6 +25,7 @@ pub mod passkeys;
 pub mod r2;
 pub mod range;
 pub mod ratelimit;
+pub mod restore;
 pub mod routes;
 pub mod sanitize;
 pub mod seeder;

@@ -84,6 +84,8 @@ tested) or **NOTE**. Every fix has tests (unit tests, `tests/security.rs`,
 | 71 | Auth | `src/routes/auth.rs` | Medium | FIXED | The database ignores accents, so `ádmin` reached `admin` past its lockout. Names that no account can have now match nothing, and failures count for the account found (`tests/security.rs`) |
 | 72 | Auth | `src/ratelimit.rs`, `src/routes/auth.rs` | High | FIXED | Failures were counted only after the slow password check, so simultaneous guesses all passed the lockout (60 of 60 checked, limit 5). Every attempt is now counted first and cleared if right, for signing in and for confirming the current password (`tests/burst.rs`) |
 | 73 | Access | `src/routes/public.rs`, `src/db/queries.rs` | Info | BY DESIGN | Old names of renamed projects and versions redirect. A hidden target answers 404, so the new name does not leak; a member cannot take a name that leads to someone else's project; names that were never public are not kept, so renaming cannot reserve them (`tests/drafts.rs`) |
+| 74 | Backup | `scripts/backup.sh` | Medium | FIXED | With a recipient set but `age`/`gpg` missing, the backup (every secret included) was written unencrypted. It now stops first |
+| 75 | Backup | `scripts/restore.sh`, `src/restore.rs` | Info | BY DESIGN | A restore ends all sessions, and a copy on another machine loses the R2 secret so it cannot delete from the real bucket. It does bring back old passwords and removed passkeys; the script says so before asking (`tests/restore.rs`, `tests/backup_restore.py`) |
 
 ## Not changed, by design
 

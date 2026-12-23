@@ -350,7 +350,7 @@ docker compose exec -T mariadb sh -c \
 sudo rsync -a ./data/storage/ /backups/<site-name>-storage/
 ```
 
-Restore: `docker compose exec -T mariadb sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" "$MARIADB_DATABASE"' < backup.sql`
+Restore: `scripts/restore.sh` lists the backups and restores one ([docs/BACKUP.md](docs/BACKUP.md#restore)).
 and copy the storage folder back (owned by UID/GID 10001). Also keep a copy of
 `.env`. Without it the database passwords are lost.
 
@@ -398,6 +398,7 @@ TEST_DATABASE_URL=mysql://root:<root-password>@127.0.0.1:<DB_PORT>/filehost_test
 cargo test -- --ignored                # network tests: mirror Verify against a real public file,
                                         # and R2 against a local S3 server (needs R2_ENDPOINT_OVERRIDE,
                                         # R2_SIGNING_REGION=us-east-1, R2_TEST_KEY/_SECRET/_BUCKET; see src/r2.rs)
+python3 tests/backup_restore.py         # backup.sh and restore.sh on a throwaway site in Docker
 python3 tests/browser/flow.py http://localhost:8080   # real-browser flow (Playwright), FRESH site only
 ```
 
@@ -437,6 +438,7 @@ src/
   fsid.rs            file identity pinning for imports (TOCTOU)
   passkeys.rs        Passkeys (WebAuthn): host binding, open challenges
   totp.rs            TOTP, recovery codes, secret encryption, QR SVG
+  restore.rs         cleans up a restored database (for scripts/restore.sh)
   integrity.rs       background storage integrity check
   net.rs             trusted proxies, client IP, IP truncation for logs
   seeder.rs          Seeder trait (stub) and qBittorrent client skeleton
@@ -447,12 +449,12 @@ static/style.css     the theme, embedded in the binary
 migrations/          SQL migrations
 scripts/             set-site-name.sh, set-download-url.sh, check-seeder-ip.sh,
                      enable-seeder.sh, disable-seeder.sh, backup.sh,
-                     lib/env.sh, lib/qbittorrent.sh, lib/seeder-setup.sh
+                     restore.sh, lib/env.sh, lib/db.sh, lib/qbittorrent.sh, lib/seeder-setup.sh
 docs/                IMPORT.md, STORAGE.md, MIRRORS.md, SANITIZE.md, TORRENTS.md,
                      FUTURE.md, SECURITY-REVIEW.md, HARDENING.md, PRIVACY.md,
                      VERIFYING.md, BACKUP.md, MEMBERS.md, DOWNLOADS.md
 tests/               integration.rs, security.rs, members.rs, releases.rs (database),
-                     browser/flow.py (headless Chromium)
+                     backup_restore.py (Docker), browser/flow.py (headless Chromium)
 ```
 
 ## Design notes and simplifications

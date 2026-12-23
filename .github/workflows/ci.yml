@@ -218,3 +218,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           format: table
+      # Installs a site, backs it up, restores it in place and on an "empty
+      # machine". Builds the same image again, from the layers built above.
+      - name: Backup and restore
+        run: python3 tests/backup_restore.py

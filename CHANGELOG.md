@@ -12,6 +12,9 @@ Notable changes to this project, newest first.
   change. This adds a database migration.
 - Links with the old name of a renamed project or version now redirect to the new
   one. This works for renames made from now on.
+- `scripts/restore.sh` restores a backup, in place or on a new machine. It checks
+  the backup before changing anything, saves the current state first, and puts it
+  back if a step fails. CI tests it on a real site.
 - Passkeys as a second factor (Bitwarden, Zoho Vault, phones, security keys and
   others), next to authenticator apps. You can use both, and they share the
   recovery codes. Needs `TOTP_ENABLED=true` and an https `PUBLIC_URL`. This adds
@@ -28,6 +31,9 @@ Notable changes to this project, newest first.
 
 ### Security
 
+- `scripts/backup.sh` no longer writes an unencrypted backup when encryption is set
+  up but `age` or `gpg` is missing. It stops and says so. It also no longer leaves
+  a cut-off dump behind when the dump fails, and adds checksums.
 - Password guesses sent at the same moment no longer get past the lockout: each
   one is counted before it is checked.
 - The sign-in lockout counts failures per account, however the name is spelled.
