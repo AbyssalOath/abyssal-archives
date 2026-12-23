@@ -1,60 +1,138 @@
 {% extends "base.html" %}
 {% block content %}
+{% let csrf = l.csrf() %}
+{% let base = l.base() %}
+{% let on = totp_on || !passkeys.is_empty() %}
 <h1>Two-factor authentication</h1>
-{% if let Some(e) = error %}<p class="alert alert-error" role="alert">{{ e }}</p>{% endif %}
+{% if let Some(e) = v.error %}<p class="alert alert-error" role="alert">{{ e }}</p>{% endif %}
+{% if let Some(d) = v.done %}<p class="alert alert-ok" role="status">{{ d }}</p>{% endif %}
+{% if required && !on %}<p class="alert alert-error" role="alert">This site requires two-factor authentication. Set up an
+  authenticator app or a passkey to continue.</p>{% endif %}
 
-{% if !new_codes.is_empty() %}
+{% if !v.new_codes.is_empty() %}
 <section class="card">
   <h2>Your recovery codes</h2>
-  <p><strong>Save these now; they are shown only once.</strong> Each works one time instead of an
-    authenticator code. Store them offline (password manager, printed copy).</p>
-  <ul class="recovery-codes">{% for c in new_codes %}<li><code class="hash">{{ c }}</code></li>{% endfor %}</ul>
+  <p><strong>Save these now; they are shown only once.</strong> Each works one time instead of your
+    authenticator app or passkey. Store them offline (password manager, printed copy).</p>
+  <ul class="recovery-codes">{% for c in v.new_codes %}<li><code class="hash">{{ c }}</code></li>{% endfor %}</ul>
 </section>
 {% endif %}
 
-{% if let Some(secret) = setup_secret %}
+{% if let Some(options) = v.passkey %}
+<section class="card">
+  <h2>Create your passkey</h2>
+  <p>Your browser or password manager (Bitwarden, Zoho Vault, iCloud Keychain, Google Password Manager, a security
+    key, ...) will ask where to save it.</p>
+  <form method="post" action="{{ base }}/2fa/passkey/finish" class="form" data-passkey="create" data-options="{{ options }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="credential">
+    <button type="submit" class="btn btn-primary glow" hidden>Create passkey</button>
+    <p class="muted" role="status" data-passkey-status></p>
+    <noscript><p class="alert alert-error">Passkeys need JavaScript. An authenticator app works without it.</p></noscript>
+  </form>
+  <p><a href="{{ base }}/2fa">Cancel</a></p>
+</section>
+{% endif %}
+
+{% if let Some(secret) = v.setup_secret %}
 <section class="card">
   <h2>Scan with your authenticator app</h2>
-  <div class="qr">{{ setup_qr|safe }}</div>
+  <p>Google Authenticator, Microsoft Authenticator, Aegis, Bitwarden, 2FAS or any other TOTP app.</p>
+  <div class="qr">{{ v.setup_qr|safe }}</div>
   <p>Or enter this key by hand (time-based, SHA-1, 6 digits, 30 s):</p>
   <p><code class="hash">{{ secret }}</code></p>
-  <form method="post" action="{{ l.base() }}/2fa/confirm" class="form">
-    <input type="hidden" name="csrf" value="{{ l.csrf() }}">
+  <form method="post" action="{{ base }}/2fa/confirm" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="code">Code from the app</label>
     <input id="code" name="code" required maxlength="8" inputmode="numeric" autocomplete="one-time-code">
-    <button type="submit" class="btn btn-primary glow">Turn on two-factor authentication</button>
+    <button type="submit" class="btn btn-primary glow">Add this authenticator app</button>
   </form>
 </section>
-{% else if enabled %}
+{% endif %}
+
+{% if v.setup_secret.is_none() && v.passkey.is_none() %}
 <section class="card">
-  <p class="alert alert-ok">Two-factor authentication is <strong>on</strong>. {{ remaining_codes }} unused recovery code(s) left.</p>
-  <form method="post" action="{{ l.base() }}/2fa/recovery-codes" class="form">
-    <input type="hidden" name="csrf" value="{{ l.csrf() }}">
-    <label for="rc-password">Current password</label>
-    <input id="rc-password" name="password" type="password" required autocomplete="current-password">
-    <button type="submit" class="btn">Generate new recovery codes</button>
-  </form>
-  <form method="post" action="{{ l.base() }}/2fa/disable" class="form danger-zone">
-    <input type="hidden" name="csrf" value="{{ l.csrf() }}">
+  {% if on %}<p class="alert alert-ok">Two-factor authentication is <strong>on</strong>. {{ remaining_codes }} unused recovery code(s) left.</p>
+  {% else %}<p>Two-factor authentication is <strong>off</strong>. With it on, signing in also needs a code from an
+    authenticator app, a passkey, or a one-time recovery code. You can set up both.</p>{% endif %}
+  {% if l.is_admin() %}<p class="muted">Locked out? On the server: <code>docker compose exec app /app/filehost admin reset-2fa</code></p>
+  {% else %}<p class="muted">Locked out? Ask the site administrator to turn two-factor authentication off for your account.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Authenticator app</h2>
+  {% if totp_on %}
+  <p>Set up.</p>
+  <form method="post" action="{{ base }}/2fa/disable" class="form danger-zone">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="d-password">Current password</label>
     <input id="d-password" name="password" type="password" required autocomplete="current-password">
     <label for="d-code">Authenticator or recovery code</label>
     <input id="d-code" name="code" required maxlength="32" autocomplete="one-time-code">
-    <button type="submit" class="btn btn-danger">Turn off two-factor authentication</button>
+    <button type="submit" class="btn btn-danger">Remove the authenticator app</button>
   </form>
-</section>
-{% else %}
-<section class="card">
-  <p>Two-factor authentication is <strong>off</strong>. With it on, signing in also needs a code from an
-    authenticator app (or a one-time recovery code).</p>
-  {% if l.is_admin() %}<p class="muted">Locked out? On the server: <code>docker compose exec app /app/filehost admin reset-2fa</code></p>
-  {% else %}<p class="muted">Locked out? Ask the site administrator to turn two-factor authentication off for your account.</p>{% endif %}
-  <form method="post" action="{{ l.base() }}/2fa/setup" class="form">
-    <input type="hidden" name="csrf" value="{{ l.csrf() }}">
+  {% else %}
+  <p>Scan a QR code with Google Authenticator, Microsoft Authenticator, Aegis or any other TOTP app.</p>
+  <form method="post" action="{{ base }}/2fa/setup" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="s-password">Current password</label>
     <input id="s-password" name="password" type="password" required autocomplete="current-password">
-    <button type="submit" class="btn btn-primary glow">Set up two-factor authentication</button>
+    <button type="submit" class="btn btn-primary glow">Set up an authenticator app</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Passkeys</h2>
+  {% if !passkeys.is_empty() %}
+  <ul class="file-list">
+    {% for p in passkeys %}
+    <li class="file">
+      <div class="file-info">
+        <span class="file-name">{{ p.name }}</span>
+        <span class="file-meta">Added {{ p.created }} · {% if let Some(t) = p.last_used %}last used {{ t }}{% else %}not used yet{% endif %}{% if let Some(h) = p.other_host %} · only works at {{ h }}{% endif %}</span>
+      </div>
+      <details class="file-admin-actions">
+        <summary>Remove</summary>
+        <form method="post" action="{{ base }}/2fa/passkey/remove" class="form">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="id" value="{{ p.id }}">
+          <label for="r-{{ p.id }}">Current password</label>
+          <input id="r-{{ p.id }}" name="password" type="password" required autocomplete="current-password">
+          <button type="submit" class="btn btn-small btn-danger">Remove {{ p.name }}</button>
+        </form>
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if passkeys_work %}
+  <p>Saved in your password manager (Bitwarden, Zoho Vault, ...), phone, computer or security key. Used after your
+    password instead of a code. Needs JavaScript.</p>
+  <form method="post" action="{{ base }}/2fa/passkey/start" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="k-name">Name <span class="muted">(to tell them apart, e.g. Bitwarden)</span></label>
+    <input id="k-name" name="name" maxlength="{{ max_name }}" autocomplete="off">
+    <label for="k-password">Current password</label>
+    <input id="k-password" name="password" type="password" required autocomplete="current-password">
+    <button type="submit" class="btn btn-primary glow">Add a passkey</button>
+  </form>
+  {% else %}
+  <p class="muted">Not available: passkeys need <code>PUBLIC_URL</code> set to an https:// address with a host name
+    (or http://localhost for testing).</p>
+  {% endif %}
+</section>
+
+{% if on %}
+<section class="card">
+  <h2>Recovery codes</h2>
+  <form method="post" action="{{ base }}/2fa/recovery-codes" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="rc-password">Current password</label>
+    <input id="rc-password" name="password" type="password" required autocomplete="current-password">
+    <button type="submit" class="btn">Generate new recovery codes</button>
   </form>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

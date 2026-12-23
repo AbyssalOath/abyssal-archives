@@ -48,5 +48,6 @@
     {% if l.nav.is_none() %}· <a href="/login">Login</a>{% endif %}</p>
   </div>
 </footer>
-</body>
+{% if let Some(s) = l.script %}<script nonce="{{ s.nonce }}" src="/static/passkeys.js?v={{ s.version }}" defer></script>
+{% endif %}</body>
 </html>

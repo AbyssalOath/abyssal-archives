@@ -31,6 +31,46 @@ pub const REVIEW_MEMBER_UPLOADS: &str = "review_member_uploads";
 pub const MEMBER_UPLOAD_LIMIT: &str = "member_upload_limit_bytes";
 pub const MEMBER_STORAGE_QUOTA: &str = "member_storage_quota_bytes";
 
+/// Who must have 2FA (/admin/settings); database only.
+pub const REQUIRE_2FA: &str = "require_2fa";
+
+/// Accounts that must set up two-factor authentication before they can do
+/// anything else. Only enforced while TOTP_ENABLED makes 2FA available.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Require2fa {
+    #[default]
+    Off,
+    Admins,
+    Everyone,
+}
+
+impl Require2fa {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "off" => Some(Self::Off),
+            "admins" => Some(Self::Admins),
+            "everyone" => Some(Self::Everyone),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Admins => "admins",
+            Self::Everyone => "everyone",
+        }
+    }
+
+    pub fn applies_to(self, is_admin: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Admins => is_admin,
+            Self::Everyone => true,
+        }
+    }
+}
+
 /// Defaults for a new install (and for installs from before members).
 pub const DEFAULT_MEMBER_UPLOAD_LIMIT: u64 = 100 << 20;
 pub const DEFAULT_MEMBER_STORAGE_QUOTA: u64 = 1 << 30;
@@ -63,6 +103,7 @@ pub struct SiteSettings {
     pub member_upload_limit: u64,
     /// Total bytes a member may store, unless set per member.
     pub member_storage_quota: u64,
+    pub require_2fa: Require2fa,
 }
 
 fn override_key(key: &str) -> String {
@@ -105,6 +146,7 @@ fn from_env(config: &Config) -> SiteSettings {
         review_member_uploads: true,
         member_upload_limit: DEFAULT_MEMBER_UPLOAD_LIMIT,
         member_storage_quota: DEFAULT_MEMBER_STORAGE_QUOTA,
+        require_2fa: Require2fa::Off,
     }
 }
 
@@ -157,6 +199,8 @@ pub async fn load(db: &MySqlPool) -> sqlx::Result<SiteSettings> {
             REGISTRATION_OPEN => s.registration_open = on,
             CONTACT_EMAIL => s.contact_email = v,
             REVIEW_MEMBER_UPLOADS => s.review_member_uploads = on,
+            // An unreadable value (edited by hand) errs on the strict side.
+            REQUIRE_2FA => s.require_2fa = Require2fa::parse(&v).unwrap_or(Require2fa::Everyone),
             MEMBER_UPLOAD_LIMIT => {
                 s.member_upload_limit = v.parse().unwrap_or(DEFAULT_MEMBER_UPLOAD_LIMIT)
             }
@@ -184,5 +228,6 @@ pub async fn save(db: &MySqlPool, config: &Config, new: &SiteSettings) -> sqlx::
     for (key, value) in member_values(new) {
         queries::set_setting(db, key, &value).await?;
     }
+    queries::set_setting(db, REQUIRE_2FA, new.require_2fa.as_str()).await?;
     queries::set_setting(db, FOOTER_TEXT, &new.footer).await
 }

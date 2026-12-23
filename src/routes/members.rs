@@ -214,6 +214,7 @@ struct UserView {
     /// Override as input text ("" = default).
     upload_input: String,
     quota_input: String,
+    has_2fa: bool,
 }
 
 struct RequestView {
@@ -266,6 +267,7 @@ fn user_view(st: &AppState, u: UserRow) -> UserView {
         upload_input: input(u.upload_limit_bytes),
         quota_input: input(u.storage_quota_bytes),
         username: u.username,
+        has_2fa: u.has_2fa != 0,
     }
 }
 
@@ -469,7 +471,7 @@ async fn user_action(
             queries::delete_user_sessions(&st.db, id, None).await?;
         }
         "reset-2fa" => {
-            queries::reset_totp(&st.db, Some(&user.username)).await?;
+            queries::reset_2fa(&st.db, Some(&user.username)).await?;
         }
         "delete" => {
             if f.typed.trim() != user.username {

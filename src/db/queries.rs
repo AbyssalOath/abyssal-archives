@@ -87,7 +87,9 @@ pub async fn create_first_admin(db: &MySqlPool, username: &str, hash: &str) -> R
 
 pub async fn find_user(db: &MySqlPool, username: &str) -> Result<Option<UserAuth>> {
     sqlx::query_as(
-        "SELECT id, username, password_hash, role, totp_enabled, status FROM users WHERE username = ?",
+        "SELECT u.id, u.username, u.password_hash, u.role, u.status, \
+         (u.totp_enabled = 1 OR EXISTS(SELECT 1 FROM user_passkeys k WHERE k.user_id = u.id)) AS has_2fa \
+         FROM users u WHERE u.username = ?",
     )
     .bind(username)
     .fetch_optional(db)
@@ -96,7 +98,9 @@ pub async fn find_user(db: &MySqlPool, username: &str) -> Result<Option<UserAuth
 
 pub async fn get_user(db: &MySqlPool, id: i64) -> Result<Option<UserAuth>> {
     sqlx::query_as(
-        "SELECT id, username, password_hash, role, totp_enabled, status FROM users WHERE id = ?",
+        "SELECT u.id, u.username, u.password_hash, u.role, u.status, \
+         (u.totp_enabled = 1 OR EXISTS(SELECT 1 FROM user_passkeys k WHERE k.user_id = u.id)) AS has_2fa \
+         FROM users u WHERE u.id = ?",
     )
     .bind(id)
     .fetch_optional(db)
@@ -145,7 +149,8 @@ const USER_ROW: &str = "SELECT u.id, u.username, u.role, u.status, u.signup_note
      (SELECT COUNT(*) FROM projects p WHERE p.owner_id = u.id) AS projects, \
      (SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM files f \
         JOIN releases r ON r.id = f.release_id JOIN projects p ON p.id = r.project_id \
-        WHERE p.owner_id = u.id) AS used_bytes \
+        WHERE p.owner_id = u.id) AS used_bytes, \
+     (u.totp_enabled = 1 OR EXISTS(SELECT 1 FROM user_passkeys k WHERE k.user_id = u.id)) AS has_2fa \
      FROM users u";
 
 /// Every account, administrators first, then by name.
@@ -445,9 +450,10 @@ pub async fn unused_recovery_codes(db: &MySqlPool, user_id: i64) -> Result<i64> 
     .await
 }
 
-/// Turns 2FA off and forgets the secret and recovery codes. `username`
-/// None = every user (the CLI recovery command).
-pub async fn reset_totp(db: &MySqlPool, username: Option<&str>) -> Result<u64> {
+/// Turns 2FA off and forgets the TOTP secret, passkeys and recovery codes,
+/// and ends the user's sessions. `username` None = every user (the CLI
+/// recovery command).
+pub async fn reset_2fa(db: &MySqlPool, username: Option<&str>) -> Result<u64> {
     let ids: Vec<i64> = match username {
         Some(u) => {
             sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
@@ -462,7 +468,8 @@ pub async fn reset_totp(db: &MySqlPool, username: Option<&str>) -> Result<u64> {
         }
     };
     for id in &ids {
-        sqlx::query("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = NULL WHERE id = ?")
+        disable_totp(db, *id).await?;
+        sqlx::query("DELETE FROM user_passkeys WHERE user_id = ?")
             .bind(id)
             .execute(db)
             .await?;
@@ -473,6 +480,97 @@ pub async fn reset_totp(db: &MySqlPool, username: Option<&str>) -> Result<u64> {
         delete_user_sessions(db, *id, None).await?;
     }
     Ok(ids.len() as u64)
+}
+
+/// Removes the authenticator app only; passkeys and recovery codes stay.
+pub async fn disable_totp(db: &MySqlPool, user_id: i64) -> Result<()> {
+    sqlx::query("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = NULL WHERE id = ?")
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// TOTP or at least one passkey is set up.
+pub async fn has_2fa(db: &MySqlPool, user_id: i64) -> Result<bool> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users u WHERE u.id = ? AND (u.totp_enabled = 1 \
+         OR EXISTS(SELECT 1 FROM user_passkeys k WHERE k.user_id = u.id))",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    Ok(n > 0)
+}
+
+// ---- passkeys ------------------------------------------------------------
+
+pub async fn list_passkeys(db: &MySqlPool, user_id: i64) -> Result<Vec<PasskeyRow>> {
+    sqlx::query_as(
+        "SELECT id, rp_id, name, credential, created_at, last_used_at \
+         FROM user_passkeys WHERE user_id = ? ORDER BY id",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Fails with a unique violation if the passkey is already registered.
+pub async fn add_passkey(
+    db: &MySqlPool,
+    user_id: i64,
+    cred_hash: &str,
+    rp_id: &str,
+    name: &str,
+    credential: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO user_passkeys (user_id, cred_hash, rp_id, name, credential) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(user_id)
+    .bind(cred_hash)
+    .bind(rp_id)
+    .bind(name)
+    .bind(credential)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Records a sign-in; false if the passkey was removed meanwhile.
+pub async fn passkey_used(
+    db: &MySqlPool,
+    user_id: i64,
+    cred_hash: &str,
+    credential: &str,
+) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    // Locked, because an UPDATE that changes nothing reports no rows.
+    let id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM user_passkeys WHERE user_id = ? AND cred_hash = ? FOR UPDATE",
+    )
+    .bind(user_id)
+    .bind(cred_hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(id) = id {
+        sqlx::query("UPDATE user_passkeys SET credential = ?, last_used_at = NOW() WHERE id = ?")
+            .bind(credential)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(id.is_some())
+}
+
+pub async fn delete_passkey(db: &MySqlPool, user_id: i64, id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM user_passkeys WHERE id = ? AND user_id = ?")
+        .bind(id)
+        .bind(user_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 // ---- sessions ------------------------------------------------------------
@@ -508,7 +606,8 @@ pub async fn find_session(
     idle_secs: u64,
 ) -> Result<Option<SessionUser>> {
     sqlx::query_as(
-        "SELECT u.id AS user_id, u.username, u.role, s.csrf_token, s.mfa_pending \
+        "SELECT u.id AS user_id, u.username, u.role, s.csrf_token, s.mfa_pending, \
+         (u.totp_enabled = 1 OR EXISTS(SELECT 1 FROM user_passkeys k WHERE k.user_id = u.id)) AS has_2fa \
          FROM sessions s JOIN users u ON u.id = s.user_id \
          WHERE s.id = ? AND s.expires_at > NOW() AND s.last_seen_at > NOW() - INTERVAL ? SECOND \
          AND u.status = 'active'",

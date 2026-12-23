@@ -7,8 +7,9 @@ language. "The operator" is whoever runs this site.
 
 - **No cookies.** Public pages and downloads never set a cookie.
 - **No accounts, sessions, analytics, tracking pixels, fonts or CDNs.**
-  Every page, stylesheet and image comes from this server; the site ships no
-  JavaScript at all.
+  Every page, stylesheet and image comes from this server; public
+  pages have no JavaScript at all. (Signing in with a passkey uses one small
+  script from this server, which sends nothing anywhere itself.)
 - **Nothing per visitor is stored in the database.** The only thing a
   download changes is an aggregate counter (`download_count`) on the file.
   There is no table of who downloaded what.
@@ -48,7 +49,9 @@ language. "The operator" is whoever runs this site.
 - Per account: username, Argon2id password hash, role and state (pending,
   active, disabled), and (if 2FA is used) the TOTP secret **encrypted** with
   a key kept outside the database (`TOTP_ENCRYPTION_KEY`) plus hashed
-  recovery codes.
+  recovery codes. For passkeys: the name you gave it, its public key and
+  credential ID, and when it was added and last used. The private key never
+  leaves the password manager or device.
 - Account requests (/register, only when the admin allows them) store the
   username, password hash and the optional note the applicant writes for the
   admin. **No e-mail address is asked for and no e-mail is ever sent**: the

@@ -4,8 +4,10 @@ Unit and HTTP tests set request headers themselves; only a real browser shows
 what it actually sends (e.g. `Origin: null` under `Referrer-Policy:
 no-referrer`, which once made every form fail with 403). Covers setup,
 sign-out, sign-in, an admin form, the footer Login link, and a member's
-account request, approval, sign-in and first project. Exits non-zero on
-failure.
+account request, approval, sign-in and first project, then passkeys (with
+Chromium's virtual authenticator) and "Require two-factor authentication".
+Needs TOTP_ENABLED=true and PUBLIC_URL set to the address below. Exits
+non-zero on failure.
 
   python3 tests/browser/flow.py http://localhost:8080    # against a FRESH site
 """
@@ -109,5 +111,54 @@ with sync_playwright() as p:
     member.wait_for_load_state()
     expect("/my/projects/" in member.url, f"member form accepted (got {member.url})")
     expect(member.is_visible("text=awaiting review"), "member project awaits review")
+
+    # The admin adds a passkey and signs in with it.
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("WebAuthn.enable")
+    cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+        "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+        "hasUserVerification": True, "isUserVerified": True,
+        "automaticPresenceSimulation": True}})
+    problems = []
+    page.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+    page.goto(BASE + "/admin/2fa")
+    page.fill("#k-name", "Test vault")
+    page.fill("#k-password", PW)
+    page.click("text=Add a passkey")
+    page.click("button:has-text('Create passkey')")
+    page.wait_for_selector("text=Passkey added.")
+    expect(page.locator(".recovery-codes li").count() == 10, "passkey added, 10 recovery codes shown")
+
+    page.click("text=Sign out")
+    page.wait_for_load_state()
+    page.goto(BASE + "/login")
+    page.fill("#username", "admin")
+    page.fill("#password", PW)
+    page.click("button[type=submit]")
+    page.wait_for_load_state()
+    expect(page.url == BASE + "/login/2fa", f"second factor asked (got {page.url})")
+    page.click("button:has-text('Use a passkey')")
+    page.wait_for_url(BASE + "/admin")
+    expect(True, "signed in with the passkey")
+    expect(not problems, f"no console or CSP errors {problems}")
+
+    # Required for everyone: the member's open session is held at its 2FA page.
+    page.goto(BASE + "/admin/settings")
+    page.select_option("#require_2fa", "everyone")
+    page.click("text=Save settings")
+    page.wait_for_load_state()
+    expect(page.is_visible("text=Settings saved."), "2FA required for everyone")
+    member.goto(BASE + "/my/projects")
+    expect(member.url == BASE + "/my/2fa", f"member must set up 2FA (got {member.url})")
+    member.fill("#s-password", PW)
+    member.click("button:has-text('Set up an authenticator app')")
+    member.wait_for_load_state()
+    expect(member.is_visible(".qr svg"), "QR code shown for authenticator apps")
+    if len(sys.argv) > 2:
+        member.locator(".qr").screenshot(path=sys.argv[2] + "/qr.png")
+        member.screenshot(path=sys.argv[2] + "/setup.png", full_page=True)
+        print("key", member.locator("code.hash").first.inner_text())
+        page.goto(BASE + "/admin/2fa")
+        page.screenshot(path=sys.argv[2] + "/2fa.png", full_page=True)
     browser.close()
 print("browser flow passed")

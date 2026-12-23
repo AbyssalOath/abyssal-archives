@@ -51,6 +51,20 @@
       <input id="member_storage_quota" name="member_storage_quota" value="{{ member_storage_quota }}" required maxlength="20">
       <p class="muted">Defaults for every member; set higher limits for one member under Users (members can ask on their Limits page).</p>
     </fieldset>
+    <fieldset class="sharing">
+      <legend>Security</legend>
+      <label for="require_2fa">Require two-factor authentication</label>
+      {% let r = form.require_2fa.as_str() %}
+      <select id="require_2fa" name="require_2fa"{% if !l.totp_enabled %} disabled{% endif %}>
+        <option value="off"{% if r == "off" %} selected{% endif %}>Nobody (each account decides)</option>
+        <option value="admins"{% if r == "admins" %} selected{% endif %}>Administrators</option>
+        <option value="everyone"{% if r == "everyone" %} selected{% endif %}>Everyone</option>
+      </select>
+      {% if l.totp_enabled %}<p class="muted">Accounts without an authenticator app or passkey can only open their 2FA page until they
+        set one up, also if they are signed in now. Users shows who has it. Set up your own first.</p>
+      {% else %}<p class="muted">Two-factor authentication is not available: set <code>TOTP_ENABLED=true</code> in <code>.env</code> and
+        run <code>docker compose up -d app</code>.</p>{% endif %}
+    </fieldset>
     <button type="submit" class="btn btn-primary glow">Save settings</button>
   </form>
 </section>

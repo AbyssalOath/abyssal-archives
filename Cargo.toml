@@ -44,7 +44,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 url = "2.5.8"
 uuid = { version = "1.27.0", features = ["v4"] }
+webauthn-rs = { version = "0.6.3", default-features = false }
 
 [dev-dependencies]
+p256 = { version = "0.14", features = ["ecdsa"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

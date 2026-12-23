@@ -100,6 +100,7 @@ jobs:
           LISTEN_ADDR=127.0.0.1:18080 \
           DATABASE_URL=mysql://root:ci-root-password@127.0.0.1:3306/filehost_browser \
           SITE_NAME="Browser Test" PUBLIC_URL=http://localhost:18080 COOKIE_SECURE=false \
+          TOTP_ENABLED=true TOTP_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
           STORAGE_PATH=/tmp/site/storage INCOMING_PATH=/tmp/site/incoming \
             ./target/debug/filehost > /tmp/site/app.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/healthz && break; sleep 1; done
@@ -122,12 +123,14 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --locked --release
-      - name: No JavaScript in templates or static assets
+      # The one exception: static/passkeys.js, loaded by nonce from base.html.
+      - name: No JavaScript except the passkey script
         run: |
-          if grep -rniE '<script|javascript:|\bon[a-z]+=' templates static; then
+          if grep -rniE '<script|javascript:|\bon[a-z]+=' templates static \
+            | grep -vF '<script nonce="{{ s.nonce }}" src="/static/passkeys.js?v={{ s.version }}" defer></script>'; then
             echo "JavaScript found"; exit 1
           fi
-          if find . -path ./target -prune -o -name '*.js' -print | grep -q .; then
+          if find . -path ./target -prune -o -name '*.js' ! -path ./static/passkeys.js -print | grep -q .; then
             echo "JavaScript file found"; exit 1
           fi
 

@@ -72,7 +72,7 @@
     <li class="file">
       <div class="file-info">
         <span class="file-name">{{ u.username }} {% if u.is_admin %}<span class="status">administrator</span>{% else %}<span class="status status-{{ u.status }}">{{ u.status }}</span>{% endif %}</span>
-        <span class="file-meta">Since {{ u.created }} · {{ u.projects }} projects · {{ u.used }} stored{% if !u.is_admin %} · upload limit {{ u.upload_limit }} · quota {{ u.storage_quota }}{% endif %}</span>
+        <span class="file-meta">Since {{ u.created }} · {{ u.projects }} projects · {{ u.used }} stored{% if !u.is_admin %} · upload limit {{ u.upload_limit }} · quota {{ u.storage_quota }}{% endif %}{% if l.totp_enabled %} · 2FA {% if u.has_2fa %}on{% else %}<strong>off</strong>{% endif %}{% endif %}</span>
       </div>
       {% if !u.is_admin %}
       <details class="file-admin-actions">

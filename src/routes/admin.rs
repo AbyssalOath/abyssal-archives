@@ -36,7 +36,7 @@ use crate::mirrors::{
     validate_mirror,
 };
 use crate::net::ClientInfo;
-use crate::settings::{self, SiteSettings};
+use crate::settings::{self, Require2fa, SiteSettings};
 use crate::state::AppState;
 use crate::storage::new_key;
 use crate::tree::{self, TreeRow};
@@ -2241,6 +2241,8 @@ struct SettingsForm {
     member_upload_limit: String,
     #[serde(default)]
     member_storage_quota: String,
+    /// Missing while 2FA is unavailable (the field is disabled then).
+    require_2fa: Option<String>,
 }
 
 #[derive(Template)]
@@ -2336,11 +2338,33 @@ async fn settings_save(
         review_member_uploads: f.review_member_uploads.is_some(),
         member_upload_limit: 0,
         member_storage_quota: 0,
+        // Missing or unavailable keeps the current value.
+        require_2fa: st.site().require_2fa,
     };
     let sizes = (
         f.member_upload_limit.trim().to_string(),
         f.member_storage_quota.trim().to_string(),
     );
+    let before = new.require_2fa;
+    let mut twofa_error = None;
+    if let Some(v) = f.require_2fa.as_deref()
+        && st.config.security.totp_enabled
+    {
+        match Require2fa::parse(v) {
+            Some(r) => new.require_2fa = r,
+            None => twofa_error = Some("Choose who must use two-factor authentication.".into()),
+        }
+        // Nobody locks themselves out with one click.
+        if new.require_2fa != before
+            && new.require_2fa.applies_to(true)
+            && !queries::has_2fa(&st.db, admin.id).await?
+        {
+            twofa_error = Some(
+                "Set up two-factor authentication for your own account first (2FA in the menu)."
+                    .to_string(),
+            );
+        }
+    }
     let error = if new.name.is_empty() || new.name.chars().count() > 100 {
         Some("Site name is required (at most 100 characters).".to_string())
     } else if new.tagline.chars().count() > 200 {
@@ -2399,6 +2423,7 @@ async fn settings_save(
             Err(e) => Some(format!("Public key: {e}")),
         }
     });
+    let error = error.or(twofa_error);
     if let Some(error) = error {
         let page = render(&settings_template(
             &st,
@@ -2411,6 +2436,17 @@ async fn settings_save(
         return Ok((StatusCode::BAD_REQUEST, page).into_response());
     }
     settings::save(&st.db, &st.config, &new).await?;
+    if new.require_2fa != before {
+        let detail = format!("was {}", before.as_str());
+        audit(
+            &st,
+            &admin,
+            "require-2fa",
+            new.require_2fa.as_str(),
+            Some(&detail),
+        )
+        .await;
+    }
     st.set_site(new);
     tracing::info!("site settings updated");
     render(&settings_template(&st, &admin, st.site(), None, None, true))

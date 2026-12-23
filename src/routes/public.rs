@@ -59,6 +59,7 @@ pub fn routes() -> Router<AppState> {
         .route("/gpg.pub", get(gpg_public_key))
         .route("/healthz", get(healthz))
         .route("/static/style.css", get(stylesheet))
+        .route("/static/passkeys.js", get(passkey_script))
 }
 
 pub async fn not_found() -> AppError {
@@ -818,8 +819,35 @@ async fn stylesheet(
     Query(q): Query<CssQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let etag = format!("\"{}\"", st.css_version);
-    let cache = if q.v.as_deref() == Some(&*st.css_version) {
+    let kind = "text/css; charset=utf-8";
+    static_text(kind, STYLE_CSS, &st.css_version, q, &headers)
+}
+
+/// The passkey script, cached like the stylesheet.
+async fn passkey_script(
+    State(st): State<AppState>,
+    Query(q): Query<CssQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let kind = "text/javascript; charset=utf-8";
+    static_text(
+        kind,
+        crate::passkeys::SCRIPT,
+        &st.script_version,
+        q,
+        &headers,
+    )
+}
+
+fn static_text(
+    kind: &'static str,
+    body: &'static str,
+    version: &str,
+    q: CssQuery,
+    headers: &HeaderMap,
+) -> Response {
+    let etag = format!("\"{}\"", version);
+    let cache = if q.v.as_deref() == Some(version) {
         "public, max-age=31536000, immutable"
     } else {
         "public, max-age=300"
@@ -836,11 +864,11 @@ async fn stylesheet(
     }
     (
         [
-            (header::CONTENT_TYPE, "text/css; charset=utf-8".to_string()),
+            (header::CONTENT_TYPE, kind.to_string()),
             (header::CACHE_CONTROL, cache.to_string()),
             (header::ETAG, etag),
         ],
-        STYLE_CSS,
+        body,
     )
         .into_response()
 }

@@ -12,5 +12,5 @@ labels: enhancement
 
 **Alternatives considered**
 
-<!-- Note: the project ships no JavaScript and makes no outbound requests by
+<!-- Note: the project ships no JavaScript (except for passkey prompts) and makes no outbound requests by
 default; proposals should fit those rules (see CONTRIBUTING.md). -->

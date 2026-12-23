@@ -57,7 +57,7 @@ async fn main() -> ExitCode {
 async fn admin_command(args: &[String]) -> ExitCode {
     let usage = "usage: filehost admin reset-2fa [username]\n  \
                  Turns off two-factor authentication (all admins, or one user), deletes the\n  \
-                 TOTP secret and recovery codes, and signs those users out.";
+                 TOTP secret, passkeys and recovery codes, and signs those users out.";
     match args.first().map(String::as_str) {
         Some("reset-2fa") => {}
         _ => {
@@ -75,7 +75,7 @@ async fn admin_command(args: &[String]) -> ExitCode {
     let result = async {
         let db = filehost::db::connect_and_migrate(&config.database_url).await?;
         Ok::<u64, anyhow::Error>(
-            filehost::db::queries::reset_totp(&db, args.get(1).map(String::as_str)).await?,
+            filehost::db::queries::reset_2fa(&db, args.get(1).map(String::as_str)).await?,
         )
     }
     .await;

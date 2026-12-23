@@ -771,7 +771,7 @@ async fn totp_flow() {
 
     // CLI recovery: `filehost admin reset-2fa` turns 2FA off.
     assert_eq!(
-        filehost::db::queries::reset_totp(&db, Some("admin"))
+        filehost::db::queries::reset_2fa(&db, Some("admin"))
             .await
             .unwrap(),
         1

@@ -19,8 +19,10 @@ with a Trivy scan.
 
 ## Ground rules
 
-- **No JavaScript.** Interactivity is HTML forms and server rendering; animation
-  is CSS. CI rejects `<script>` tags and `.js` files.
+- **No JavaScript**, with one exception: `static/passkeys.js`, because browsers
+  offer passkeys only to scripts. It loads only on pages with a passkey prompt
+  and makes no requests. Everything else is HTML forms, server rendering and
+  CSS. CI rejects any other `<script>` tag or `.js` file.
 - **No hardcoded site name or branding.** Everything visible comes from settings.
 - **Runtime-checked SQL** (`sqlx::query`/`query_as`), never the `query!` macros.
 - **Never buffer whole files in memory**; stream uploads, imports and downloads.

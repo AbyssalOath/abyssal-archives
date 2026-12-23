@@ -34,10 +34,11 @@ use crate::db::queries::{self, is_unique_violation};
 use crate::error::AppError;
 use crate::guard;
 use crate::net::{ClientInfo, client_info, log_ip, peer_ip};
+use crate::passkeys::{self, Pending};
 use crate::state::AppState;
 use crate::totp;
 use crate::util::{ct_eq, random_token, sha256_hex};
-use crate::views::{Layout, render};
+use crate::views::{Layout, render, render_passkey_prompt};
 
 pub const MIN_PASSWORD_LEN: usize = 12;
 /// /register stops taking requests while this many await review.
@@ -53,6 +54,7 @@ pub fn routes() -> Router<AppState> {
             "/login/2fa",
             get(second_factor_form).post(second_factor_submit),
         )
+        .route("/login/2fa/passkey", post(passkey_submit))
         .route("/logout", post(logout))
         .route("/register", get(register_form).post(register_submit))
 }
@@ -158,6 +160,9 @@ pub async fn restart_session(
 /// * an administrator's session only works where
 ///   [`guard::admin_access_allowed`] (404 elsewhere).
 ///
+/// * an account that must have 2FA (Require 2FA in /admin/settings) and has
+///   not set it up only reaches its 2FA page and /logout.
+///
 /// Without a valid session: redirect to /login (to /login/2fa while the
 /// second factor is pending).
 pub struct Actor {
@@ -165,7 +170,7 @@ pub struct Actor {
     pub username: String,
     pub csrf: String,
     pub is_admin: bool,
-    session_hash: String,
+    pub session_hash: String,
 }
 
 impl Actor {
@@ -211,6 +216,18 @@ impl FromRequestParts<AppState> for Actor {
             }
         } else if guard::is_admin_path(path) {
             return Err(AppError::Forbidden("Administrators only.".into()).into_response());
+        }
+        // Checked on every request, so it also covers sessions from before
+        // the setting was turned on.
+        if u.has_2fa == 0 && st.requires_2fa(is_admin) {
+            let page = if is_admin { "/admin/2fa" } else { "/my/2fa" };
+            let allowed = path == "/logout"
+                || path
+                    .strip_prefix(page)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+            if !allowed {
+                return Err(Redirect::to(page).into_response());
+            }
         }
         if let Err(e) = queries::touch_session(&st.db, &hash).await {
             tracing::warn!(error = %e, "could not update session activity");
@@ -561,7 +578,7 @@ async fn login_submit(
                     Err(e) => tracing::warn!(error = ?e, "could not upgrade password hash"),
                 }
             }
-            let second_factor = st.config.security.totp_enabled && u.totp_enabled != 0;
+            let second_factor = st.config.security.totp_enabled && u.has_2fa != 0;
             tracing::info!(client = %who, second_factor, "password accepted");
             let jar = start_session(&st, jar, u.id, second_factor).await?;
             let next = if second_factor {
@@ -594,6 +611,10 @@ fn home_for(role: &str) -> &'static str {
 struct SecondFactorTemplate {
     l: Layout,
     csrf: String,
+    /// The user has an authenticator app (else only recovery codes work).
+    totp: bool,
+    /// Options for the passkey prompt (JSON), if the user has passkeys here.
+    passkey: Option<String>,
     error: Option<String>,
 }
 
@@ -607,18 +628,67 @@ async fn pending_session(
         .filter(|(_, u)| u.mfa_pending != 0))
 }
 
+/// The user's passkeys that belong to this host.
+async fn usable_passkeys(
+    st: &AppState,
+    user_id: i64,
+    rp_id: &str,
+) -> Result<Vec<passkeys::Passkey>, AppError> {
+    Ok(queries::list_passkeys(&st.db, user_id)
+        .await?
+        .into_iter()
+        .filter(|r| r.rp_id == rp_id)
+        .filter_map(|r| serde_json::from_str(&r.credential).ok())
+        .collect())
+}
+
+/// The second-factor page, with a fresh passkey challenge if there is a
+/// passkey to ask for.
+async fn second_factor_page(
+    st: &AppState,
+    headers: &HeaderMap,
+    hash: &str,
+    u: &SessionUser,
+    error: Option<(StatusCode, String)>,
+) -> Result<Response, AppError> {
+    let mut passkey = None;
+    if let Some(rp) = passkeys::relying_party(st, headers) {
+        let keys = usable_passkeys(st, u.user_id, &rp.id).await?;
+        if !keys.is_empty() {
+            let (options, state) = rp.start_login(&keys)?;
+            st.passkey_challenges.put(hash, Pending::Login(state));
+            passkey = Some(options);
+        }
+    }
+    let title = "Two-factor authentication";
+    let (status, error) = match error {
+        Some((status, msg)) => (status, Some(msg)),
+        None => (StatusCode::OK, None),
+    };
+    let t = SecondFactorTemplate {
+        l: if passkey.is_some() {
+            st.layout_with_script(title, None)
+        } else {
+            st.layout(title, None)
+        },
+        csrf: u.csrf_token.clone(),
+        totp: queries::get_totp(&st.db, u.user_id).await?.totp_enabled != 0,
+        passkey,
+        error,
+    };
+    let page = render_passkey_prompt(&t, &t.l)?;
+    Ok((status, page).into_response())
+}
+
 async fn second_factor_form(
     State(st): State<AppState>,
+    headers: HeaderMap,
     jar: CookieJar,
 ) -> Result<Response, AppError> {
-    let Some((_, u)) = pending_session(&st, &jar).await? else {
+    let Some((hash, u)) = pending_session(&st, &jar).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
-    render(&SecondFactorTemplate {
-        l: st.layout("Two-factor authentication", None),
-        csrf: u.csrf_token,
-        error: None,
-    })
+    second_factor_page(&st, &headers, &hash, &u, None).await
 }
 
 #[derive(Deserialize)]
@@ -630,45 +700,112 @@ struct SecondFactorForm {
 async fn second_factor_submit(
     State(st): State<AppState>,
     client: ClientInfo,
+    headers: HeaderMap,
     jar: CookieJar,
     Form(f): Form<SecondFactorForm>,
 ) -> Result<Response, AppError> {
-    let Some((hash, u)) = pending_session(&st, &jar).await? else {
+    let factor = Factor::Code(f.code);
+    check_second_factor(&st, &client, &headers, jar, &f.csrf, factor).await
+}
+
+#[derive(Deserialize)]
+struct PasskeyForm {
+    csrf: String,
+    /// The browser's answer as JSON (static/passkeys.js).
+    credential: String,
+}
+
+async fn passkey_submit(
+    State(st): State<AppState>,
+    client: ClientInfo,
+    headers: HeaderMap,
+    jar: CookieJar,
+    Form(f): Form<PasskeyForm>,
+) -> Result<Response, AppError> {
+    let factor = Factor::Passkey(f.credential);
+    check_second_factor(&st, &client, &headers, jar, &f.csrf, factor).await
+}
+
+enum Factor {
+    Code(String),
+    Passkey(String),
+}
+
+async fn check_second_factor(
+    st: &AppState,
+    client: &ClientInfo,
+    headers: &HeaderMap,
+    jar: CookieJar,
+    csrf: &str,
+    factor: Factor,
+) -> Result<Response, AppError> {
+    let Some((hash, u)) = pending_session(st, &jar).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
-    if !ct_eq(&f.csrf, &u.csrf_token) {
+    if !ct_eq(csrf, &u.csrf_token) {
         return Err(AppError::Forbidden(
             "Your form expired. Sign in again.".into(),
         ));
     }
-    let fail = |status: StatusCode, msg: String| -> Result<Response, AppError> {
-        let page = render(&SecondFactorTemplate {
-            l: st.layout("Two-factor authentication", None),
-            csrf: u.csrf_token.clone(),
-            error: Some(msg),
-        })?;
-        Ok((status, page).into_response())
-    };
     let who = log_ip(client.ip, st.config.security.log_ip_mode);
     if let Err(wait) = st.login_limiter.check(client.ip, &u.username) {
-        return fail(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!(
-                "Too many failed attempts. Try again in {} seconds.",
-                wait.as_secs().max(1)
-            ),
+        let msg = format!(
+            "Too many failed attempts. Try again in {} seconds.",
+            wait.as_secs().max(1)
         );
+        let error = Some((StatusCode::TOO_MANY_REQUESTS, msg));
+        return second_factor_page(st, headers, &hash, &u, error).await;
     }
-    if second_factor_ok(&st, u.user_id, &f.code).await? {
+    let (ok, method, failed) = match &factor {
+        Factor::Code(code) => (
+            second_factor_ok(st, u.user_id, code).await?,
+            "code",
+            "Invalid code.",
+        ),
+        Factor::Passkey(answer) => (
+            passkey_ok(st, headers, &hash, u.user_id, answer).await?,
+            "passkey",
+            "That passkey was not accepted. Please try again.",
+        ),
+    };
+    if ok {
         st.login_limiter.reset(client.ip, &u.username);
         queries::delete_session(&st.db, &hash).await?;
-        let jar = start_session(&st, jar, u.user_id, false).await?;
-        tracing::info!(client = %who, "second factor accepted");
+        let jar = start_session(st, jar, u.user_id, false).await?;
+        tracing::info!(client = %who, method, "second factor accepted");
         return Ok((jar, Redirect::to(home_for(&u.role))).into_response());
     }
     st.login_limiter.record_failure(client.ip, &u.username);
-    tracing::info!(client = %who, "failed second factor");
-    fail(StatusCode::UNAUTHORIZED, "Invalid code.".into())
+    tracing::info!(client = %who, method, "failed second factor");
+    let error = Some((StatusCode::UNAUTHORIZED, failed.to_string()));
+    second_factor_page(st, headers, &hash, &u, error).await
+}
+
+/// Checks a passkey's answer to this session's challenge (used up either way).
+async fn passkey_ok(
+    st: &AppState,
+    headers: &HeaderMap,
+    session: &str,
+    user_id: i64,
+    answer: &str,
+) -> Result<bool, AppError> {
+    let Some(Pending::Login(state)) = st.passkey_challenges.take(session) else {
+        return Ok(false);
+    };
+    let Some(rp) = passkeys::relying_party(st, headers) else {
+        return Ok(false);
+    };
+    let keys = usable_passkeys(st, user_id, &rp.id).await?;
+    match rp.finish_login(answer, &state, keys) {
+        Ok(p) => {
+            let json = serde_json::to_string(&p).map_err(AppError::internal)?;
+            Ok(queries::passkey_used(&st.db, user_id, &passkeys::cred_hash(&p), &json).await?)
+        }
+        Err(e) => {
+            tracing::info!(reason = %e, "passkey refused");
+            Ok(false)
+        }
+    }
 }
 
 /// A current TOTP code (each usable once) or an unused recovery code.

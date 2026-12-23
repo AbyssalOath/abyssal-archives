@@ -53,7 +53,8 @@ The member area is `/my` (header: My projects, Limits, Account, 2FA):
   serves);
 - deleting something already published needs its version or path typed
   (docs/DOWNLOADS.md), and is logged;
-- change their password and (with `TOTP_ENABLED=true`) set up 2FA.
+- change their password and (with `TOTP_ENABLED=true`) set up 2FA (authenticator app, passkeys).
+  If the admin requires 2FA for everyone, nothing else opens until it is set up.
 
 Members cannot import from the incoming folder, see storage paths, manage
 mirrors or signatures, recompute hashes, change settings, or open any

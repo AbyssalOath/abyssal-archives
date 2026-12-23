@@ -41,6 +41,10 @@ pub struct AppState {
     pub strippers: Arc<StripperRegistry>,
     /// Short content hash of the stylesheet, used for cache busting.
     pub css_version: Arc<str>,
+    /// The same for static/passkeys.js.
+    pub script_version: Arc<str>,
+    /// Open passkey prompts.
+    pub passkey_challenges: Arc<crate::passkeys::Challenges>,
     /// Optional Cloudflare R2 download origin (src/r2.rs).
     r2: Arc<RwLock<crate::r2::R2Settings>>,
     pub r2_status: Arc<Mutex<crate::r2::SyncStatus>>,
@@ -68,6 +72,12 @@ impl AppState {
             Self::recover(&db).await?;
         }
         let site = settings::sync_from_env(&db, &config).await?;
+        if site.require_2fa != settings::Require2fa::Off && !config.security.totp_enabled {
+            tracing::warn!(
+                "two-factor authentication is required in the site settings, but TOTP_ENABLED=false \
+                 turns 2FA off: nobody is asked for a second factor"
+            );
+        }
         let r2 = crate::r2::load(&db, config.security.totp_key).await?;
         let storage = StorageRegistry::from_config(&config).map_err(|e| {
             anyhow::anyhow!(
@@ -104,6 +114,8 @@ impl AppState {
             strippers: Arc::new(StripperRegistry::new()),
             verifying: Arc::new(Mutex::new(HashSet::new())),
             css_version: util::sha256_hex(crate::routes::public::STYLE_CSS.as_bytes())[..12].into(),
+            script_version: util::sha256_hex(crate::passkeys::SCRIPT.as_bytes())[..12].into(),
+            passkey_challenges: Arc::default(),
             r2: Arc::new(RwLock::new(r2)),
             r2_status: Arc::new(Mutex::new(crate::r2::SyncStatus::default())),
             r2_wake: Arc::new(tokio::sync::Notify::new()),
@@ -143,6 +155,12 @@ impl AppState {
 
     pub fn site(&self) -> SiteSettings {
         self.site.read().unwrap().clone()
+    }
+
+    /// Must this kind of account have 2FA set up?
+    pub fn requires_2fa(&self, is_admin: bool) -> bool {
+        self.config.security.totp_enabled
+            && self.site.read().unwrap().require_2fa.applies_to(is_admin)
     }
 
     pub fn set_site(&self, s: SiteSettings) {

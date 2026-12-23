@@ -111,6 +111,8 @@ pub struct SessionUser {
     pub csrf_token: String,
     /// 1 while the second factor has not been entered yet.
     pub mfa_pending: i8,
+    /// Not 0 when the user has set up TOTP or a passkey.
+    pub has_2fa: i64,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -119,9 +121,21 @@ pub struct UserAuth {
     pub username: String,
     pub password_hash: String,
     pub role: String,
-    pub totp_enabled: i8,
+    /// Not 0 with TOTP or a passkey set up.
+    pub has_2fa: i64,
     /// See [`account`].
     pub status: String,
+}
+
+/// A registered passkey (see [`crate::passkeys`]).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PasskeyRow {
+    pub id: i64,
+    pub rp_id: String,
+    pub name: String,
+    pub credential: String,
+    pub created_at: PrimitiveDateTime,
+    pub last_used_at: Option<PrimitiveDateTime>,
 }
 
 /// A user as listed on /admin/users.
@@ -138,6 +152,7 @@ pub struct UserRow {
     pub projects: i64,
     /// Bytes stored in the user's projects (any file status).
     pub used_bytes: i64,
+    pub has_2fa: i64,
 }
 
 /// A member's request for a higher upload limit / storage quota.

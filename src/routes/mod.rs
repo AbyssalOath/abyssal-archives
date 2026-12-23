@@ -30,17 +30,19 @@ use crate::views::Layout;
 /// Request bodies outside the upload route (all forms are small).
 pub const BODY_LIMIT: usize = 64 * 1024;
 
-/// No script, font or connection sources at all (zero JavaScript), images
-/// only from this origin (remote images would leak visitors' IPs).
-const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'none'; \
+/// No script, font or connection sources at all, images only from this
+/// origin (remote images would leak visitors' IPs). Pages with a passkey
+/// prompt add one script by nonce (views::render_passkey_prompt).
+pub const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'none'; \
                    connect-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 /// Every browser feature off.
-const PERMISSIONS_POLICY: &str = "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), \
+pub const PERMISSIONS_POLICY: &str = "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), \
      bluetooth=(), browsing-topics=(), camera=(), display-capture=(), document-domain=(), \
      encrypted-media=(), fullscreen=(), gamepad=(), geolocation=(), gyroscope=(), hid=(), \
      idle-detection=(), interest-cohort=(), magnetometer=(), microphone=(), midi=(), payment=(), \
-     picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), \
+     picture-in-picture=(), publickey-credentials-create=(), \
+     publickey-credentials-get=(), screen-wake-lock=(), serial=(), \
      usb=(), web-share=(), xr-spatial-tracking=()";
 
 pub fn router(state: AppState) -> Router {

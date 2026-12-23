@@ -84,13 +84,27 @@ guard:
   (members: /my/password; ends all other sessions).
 - Login limits: per client IP and per username. After 5 failures each
   further failure doubles a lockout from 30 s up to 15 min.
-- **TOTP 2FA (opt-in)**: set `TOTP_ENABLED=true` (install.sh already created
+- **Two-factor authentication (opt-in)**: authenticator apps (TOTP) and
+  passkeys, as a second step after the password. Set `TOTP_ENABLED=true` (install.sh already created
   `TOTP_ENCRYPTION_KEY`), `docker compose up -d app`, then /admin/2fa. Save
   the 10 recovery codes offline. **Locked out?**
   `docker compose exec app /app/filehost admin reset-2fa` turns 2FA off (and
   ends sessions); sign in with the password and enrol again. Never change
   `TOTP_ENCRYPTION_KEY` while 2FA is enrolled: secrets could no longer be
   decrypted (the reset command recovers from that too).
+- **Passkeys** (Bitwarden, Zoho Vault, phones, security keys, ...) need
+  `PUBLIC_URL` to be an `https://` address with a host name; plain HTTP works
+  only on `localhost`, and IP addresses never do. A passkey belongs to that
+  host name (or to `ADMIN_HOST` when added there): after changing it, sign in
+  with an authenticator or recovery code and add a new one. Passkeys need
+  JavaScript: one script without network access, allowed by nonce on pages
+  that show a prompt.
+- **Requiring 2FA**: /admin/settings → Security, for administrators or
+  everyone. Accounts without it, signed in or not, can only open their 2FA
+  page until they set it up, and nobody can remove their only method. Set up
+  your own first. `admin reset-2fa` still works; the account must then enrol
+  again. `TOTP_ENABLED=false` turns all of 2FA off, the requirement included
+  (logged as a warning at startup).
 
 ## HTTPS and HSTS
 

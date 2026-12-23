@@ -68,7 +68,7 @@ fn client(st: &AppState, req: &Request) -> ClientInfo {
 }
 
 /// Host header without port, lowercased, no trailing dot.
-fn request_host(headers: &HeaderMap) -> Option<String> {
+pub fn request_host(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
     let host = if host.starts_with('[') {
         host.split(']').next().map(|h| format!("{h}]"))?

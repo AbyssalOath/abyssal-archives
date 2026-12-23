@@ -6,7 +6,7 @@
 A small, self-hosted, SourceForge-style file hosting site: projects, releases
 and downloadable files with sizes, SHA-256 checksums and download counts.
 Written in Rust (axum, Askama, MariaDB via sqlx), fully server-rendered, with
-**zero JavaScript**. Ships as a Docker Compose stack.
+**no JavaScript** (except one small script on passkey prompts). Ships as a Docker Compose stack.
 
 The site's name is not built in: you choose it at install time and can change
 it any time from the admin settings page. (The code itself is called
@@ -26,7 +26,7 @@ it any time from the admin settings page. (The code itself is called
   machine-readable `files.json` per release.
 - Hardened by default (see [Security](#security)): no cookies or trackers for
   visitors, strict CSP, session/CSRF/Origin protection, rate limits, optional
-  TOTP 2FA, distroless read-only container.
+  2FA (authenticator apps and passkeys) that you can require, distroless read-only container.
 - External sharing, **all off by default**: admin-curated mirrors and torrent
   links (Archive.org, GitHub, other servers), and an optional, advanced
   self-seeding setup that runs qBittorrent only inside a VPN container.
@@ -171,7 +171,7 @@ lists every problem at once.
 | `QBT_URL` | *(empty)* | For the future in-app seeder integration; unused |
 | `SESSION_IDLE_TIMEOUT_MINS`, `SESSION_ABSOLUTE_TIMEOUT_HOURS` | `30`, `12` | Session lifetime |
 | `ARGON2_MEMORY_KIB`, `ARGON2_ITERATIONS`, `ARGON2_PARALLELISM` | `19456`, `2`, `1` | Password hashing (OWASP) |
-| `TOTP_ENABLED`, `TOTP_ENCRYPTION_KEY` | `false`, generated | Optional 2FA; key encrypts TOTP secrets |
+| `TOTP_ENABLED`, `TOTP_ENCRYPTION_KEY` | `false`, generated | Makes 2FA available (authenticator apps and passkeys); key encrypts TOTP secrets |
 | `TRUSTED_PROXIES`, `CLIENT_IP_HEADER` | loopback + `172.16.0.0/12`, `x-forwarded-for` | Who may set forwarded headers ([HARDENING](docs/HARDENING.md)) |
 | `ADMIN_ALLOWED_CIDRS`, `ADMIN_HOST` | *(empty)* | Opt-in: admin only from these IPs / on this host |
 | `SETUP_ENABLED` | `true` (install.sh sets `false` once an admin exists) | `/setup` availability |
@@ -374,8 +374,9 @@ and copy the storage folder back (owned by UID/GID 10001). Also keep a copy of
   (and signing releases without keys on the server).
 - [SECURITY.md](SECURITY.md): reporting vulnerabilities.
 
-The admin password can be changed at /admin/password; optional TOTP 2FA is
-at /admin/2fa (with `TOTP_ENABLED=true`). Locked out of 2FA:
+The admin password can be changed at /admin/password; optional 2FA
+(authenticator app, passkeys) is at /admin/2fa (with `TOTP_ENABLED=true`), and
+/admin/settings can require it. Locked out of 2FA:
 `docker compose exec app /app/filehost admin reset-2fa`. Members use
 /my/password and /my/2fa; the admin can reset either for them under Users.
 
@@ -431,6 +432,7 @@ src/
   guard.rs           rate limit, admin gate, Origin check, timeouts, HSTS
   limits.rs          connection/download caps, free-space check
   fsid.rs            file identity pinning for imports (TOCTOU)
+  passkeys.rs        Passkeys (WebAuthn): host binding, open challenges
   totp.rs            TOTP, recovery codes, secret encryption, QR SVG
   integrity.rs       background storage integrity check
   net.rs             trusted proxies, client IP, IP truncation for logs

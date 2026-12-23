@@ -3,12 +3,14 @@
 //! in the header and footer) comes from AppState, never from a template.
 
 use askama::Template;
+use axum::http::{HeaderName, HeaderValue, header};
 use axum::response::{Html, IntoResponse, Response};
 
 use crate::error::AppError;
 use crate::routes::auth::Actor;
 use crate::settings::SiteSettings;
 use crate::state::AppState;
+use crate::util::random_token;
 
 pub struct Layout {
     pub site: SiteSettings,
@@ -22,6 +24,8 @@ pub struct Layout {
     pub refresh: Option<u32>,
     /// Show the 2FA page link (TOTP_ENABLED).
     pub totp_enabled: bool,
+    /// Set only on pages with a passkey prompt; see [`render_passkey_prompt`].
+    pub script: Option<Script>,
 }
 
 impl Layout {
@@ -41,6 +45,12 @@ impl Layout {
     pub fn is_admin(&self) -> bool {
         self.nav.as_ref().is_some_and(|n| n.is_admin)
     }
+}
+
+/// static/passkeys.js on one page, allowed by a nonce.
+pub struct Script {
+    pub nonce: String,
+    pub version: String,
 }
 
 pub struct Nav {
@@ -65,6 +75,18 @@ impl AppState {
             }),
             refresh: None,
             totp_enabled: self.config.security.totp_enabled,
+            script: None,
+        }
+    }
+
+    /// The layout of a page with a passkey prompt.
+    pub fn layout_with_script(&self, title: impl Into<String>, user: Option<&Actor>) -> Layout {
+        Layout {
+            script: Some(Script {
+                nonce: random_token(),
+                version: self.script_version.to_string(),
+            }),
+            ..self.layout(title, user)
         }
     }
 }
@@ -72,4 +94,31 @@ impl AppState {
 /// Renders a template into an HTML response.
 pub fn render(t: &impl Template) -> Result<Response, AppError> {
     Ok(Html(t.render()?).into_response())
+}
+
+/// Renders a page that may hold a passkey prompt. If its layout has a
+/// script, this response alone allows that script (by nonce, so nothing
+/// else on this origin can run) and the passkey browser features.
+pub fn render_passkey_prompt(t: &impl Template, l: &Layout) -> Result<Response, AppError> {
+    let mut resp = render(t)?;
+    if let Some(script) = &l.script {
+        let csp = format!(
+            "{}; script-src 'nonce-{}'",
+            crate::routes::CSP,
+            script.nonce
+        );
+        let features = crate::routes::PERMISSIONS_POLICY
+            .replace("credentials-create=()", "credentials-create=(self)")
+            .replace("credentials-get=()", "credentials-get=(self)");
+        let h = resp.headers_mut();
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_str(&csp).map_err(AppError::internal)?,
+        );
+        h.insert(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_str(&features).map_err(AppError::internal)?,
+        );
+    }
+    Ok(resp)
 }

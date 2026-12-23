@@ -4,8 +4,20 @@ Notable changes to this project, newest first.
 
 ## [Unreleased]
 
+### Added
+
+- Passkeys as a second factor (Bitwarden, Zoho Vault, phones, security keys and
+  others), next to authenticator apps. You can use both, and they share the
+  recovery codes. Needs `TOTP_ENABLED=true` and an https `PUBLIC_URL`. This adds
+  a database migration, and the site's first script, used on passkey prompts
+  only.
+- "Require two-factor authentication" in the settings, for administrators or
+  everyone. Accounts without it can only set it up. Users shows who has it.
+
 ### Security
 
+- Updated `ammonia` (HTML sanitizer) for RUSTSEC-2026-0716. This site was not
+  affected: it does not allow the tags involved.
 - Files a member uploads into a published release can no longer become public
   without review. Before, when one file of a multi-file upload was refused, the
   files stored before it went public at once. Even a successful upload was

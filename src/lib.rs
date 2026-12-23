@@ -20,6 +20,7 @@ pub mod limits;
 pub mod markdown;
 pub mod mirrors;
 pub mod net;
+pub mod passkeys;
 pub mod r2;
 pub mod range;
 pub mod ratelimit;

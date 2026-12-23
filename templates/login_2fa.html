@@ -2,13 +2,24 @@
 {% block content %}
 <section class="card narrow">
   <h1>Two-factor authentication</h1>
-  <p>Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
   {% if let Some(e) = error %}<p class="alert alert-error" role="alert">{{ e }}</p>{% endif %}
+  {% if let Some(options) = passkey %}
+  <form method="post" action="/login/2fa/passkey" class="form" data-passkey="get" data-options="{{ options }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="credential">
+    <button type="submit" class="btn btn-primary glow" hidden>Use a passkey</button>
+    <p class="muted" role="status" data-passkey-status></p>
+    <noscript><p class="muted">Passkeys need JavaScript. You can use a code below instead.</p></noscript>
+  </form>
+  <p>Or enter {% if totp %}the 6-digit code from your authenticator app, or {% endif %}one of your recovery codes.</p>
+  {% else %}
+  <p>Enter {% if totp %}the 6-digit code from your authenticator app, or {% endif %}one of your recovery codes.</p>
+  {% endif %}
   <form method="post" action="/login/2fa" class="form">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="code">Code</label>
-    <input id="code" name="code" required maxlength="32" autocomplete="one-time-code" inputmode="text" autofocus>
-    <button type="submit" class="btn btn-primary glow">Verify</button>
+    <input id="code" name="code" required maxlength="32" autocomplete="one-time-code" inputmode="text"{% if passkey.is_none() %} autofocus{% endif %}>
+    <button type="submit" class="btn{% if passkey.is_none() %} btn-primary glow{% endif %}">Verify</button>
   </form>
 </section>
 {% endblock %}
