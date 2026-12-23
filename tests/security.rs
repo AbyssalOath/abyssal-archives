@@ -722,10 +722,12 @@ async fn totp_flow() {
         let step = (time::OffsetDateTime::now_utc().unix_timestamp() / 30 + offset) as u64;
         format!("{:06}", filehost::totp::hotp(&secret, step))
     };
+    // Kept for the replay below: worked out again, it could be the next code.
+    let enrolled = code_at(0);
     let confirm = c
         .post_form(
             "/admin/2fa/confirm",
-            &[("csrf", &csrf), ("code", &code_at(-1))],
+            &[("csrf", &csrf), ("code", &enrolled)],
         )
         .await;
     assert_eq!(confirm.status, StatusCode::OK);
@@ -754,7 +756,7 @@ async fn totp_flow() {
     let replay = b
         .post_form(
             "/login/2fa",
-            &[("csrf", &pending_csrf), ("code", &code_at(-1))],
+            &[("csrf", &pending_csrf), ("code", &enrolled)],
         )
         .await;
     assert_eq!(
@@ -765,7 +767,7 @@ async fn totp_flow() {
     let ok = b
         .post_form(
             "/login/2fa",
-            &[("csrf", &pending_csrf), ("code", &code_at(0))],
+            &[("csrf", &pending_csrf), ("code", &code_at(1))],
         )
         .await;
     assert_eq!(ok.location(), "/admin");
