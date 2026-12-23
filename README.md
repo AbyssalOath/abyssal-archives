@@ -81,4 +81,4 @@ The script generates the passwords, asks about the name, HTTPS and updates, then
 ## License
 
 [AGPL-3.0-or-later](LICENSE). If you run a modified version for others over a network, you must
-offer them its source.
+offer them its source: set `SOURCE_URL` in `.env`, and the footer links to it.

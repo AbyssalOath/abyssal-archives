@@ -68,6 +68,7 @@ SHA-256, SHA-512 and absolute URL (from `PUBLIC_URL` or `DOWNLOAD_BASE_URL`):
   "project": "abyssal-sanctum",
   "version": "v0.1.0",
   "released_at": "2026-10-07",
+  "prerelease": false,
   "recommended": "abyssal-sanctum-v0.1.0-secureboot.iso",
   "files": [
     { "path": "sources/a.tar.gz", "size": 12345, "sha256": "...", "sha512": "...",

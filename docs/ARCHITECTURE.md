@@ -41,7 +41,7 @@ src/
   ratelimit.rs       sign-in lockouts
   range.rs markdown.rs util.rs views.rs error.rs
 templates/           Askama templates (base.html layout, admin/, my/)
-static/style.css     the theme, embedded in the binary
+static/              the theme and tab icon, embedded in the binary
 migrations/          SQL migrations
 scripts/             backup.sh, restore.sh, update.sh, rollback.sh, updater.sh (service for
                      one-click updates), release.sh, set-site-name.sh, set-download-url.sh,

@@ -6,7 +6,7 @@ use sqlx::{AssertSqlSafe, MySqlConnection, MySqlExecutor, MySqlPool, Result};
 
 use super::models::*;
 
-const RELEASE_COLUMNS: &str = "r.id, r.project_id, r.version, r.notes_md, r.released_at, \
+const RELEASE_COLUMNS: &str = "r.id, r.project_id, r.version, r.notes_md, r.released_at, r.prerelease, \
      r.sums_signature, r.sums_signed_sha256, r.sums_signed_at, r.recommended_file_id, \
      r.review_status, r.review_note";
 
@@ -15,10 +15,10 @@ const FILE_COLUMNS: &str = "id, release_id, filename, path, size_bytes, sha256, 
 
 /// Order for picking the latest of releases `r`: the newest with files. An
 /// empty one (just created, upload still to come) only counts when no release
-/// has any. Files being rehashed count: they are back in a moment, and an
+/// has any, and a pre-release when no normal one does. Files being rehashed count: they are back in a moment, and an
 /// older release must not be called the latest meanwhile.
 const LATEST_FIRST: &str = "EXISTS (SELECT 1 FROM files f WHERE f.release_id = r.id \
-     AND f.status IN ('ready', 'hashing')) DESC, r.released_at DESC, r.id DESC";
+     AND f.status IN ('ready', 'hashing')) DESC, r.prerelease, r.released_at DESC, r.id DESC";
 
 /// True if the error is a unique-key violation (duplicate slug/version).
 pub fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -962,15 +962,17 @@ pub async fn create_release(
     version: &str,
     notes_md: &str,
     released_at: time::Date,
+    prerelease: bool,
 ) -> Result<i64> {
     let res = sqlx::query(
-        "INSERT INTO releases (project_id, version, notes_md, released_at, review_status) \
-         VALUES (?, ?, ?, ?, 'draft')",
+        "INSERT INTO releases (project_id, version, notes_md, released_at, prerelease, review_status) \
+         VALUES (?, ?, ?, ?, ?, 'draft')",
     )
     .bind(project_id)
     .bind(version)
     .bind(notes_md)
     .bind(released_at)
+    .bind(prerelease)
     .execute(db)
     .await?;
     Ok(res.last_insert_id() as i64)
@@ -984,6 +986,7 @@ pub async fn update_release(
     version: &str,
     notes_md: &str,
     released_at: time::Date,
+    prerelease: bool,
     review: Option<&str>,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
@@ -997,7 +1000,7 @@ pub async fn update_release(
     let review = review.filter(|_| status != review::DRAFT);
     let renamed = old != version;
     sqlx::query(
-        "UPDATE releases SET version = ?, notes_md = ?, released_at = ?, \
+        "UPDATE releases SET version = ?, notes_md = ?, released_at = ?, prerelease = ?, \
          review_status = COALESCE(?, review_status), \
          review_note = IF(? IS NULL, review_note, NULL), \
          name_was_public = IF(?, 0, name_was_public) WHERE id = ?",
@@ -1005,6 +1008,7 @@ pub async fn update_release(
     .bind(version)
     .bind(notes_md)
     .bind(released_at)
+    .bind(prerelease)
     .bind(review)
     .bind(review)
     .bind(renamed)
@@ -1123,13 +1127,19 @@ pub async fn latest_public_release(db: &MySqlPool, slug: &str) -> Result<Option<
 
 /// The newest published release with a recommended file: what
 /// /latest/download serves. Can be older than the latest release while that
-/// one is still being prepared, so the link never breaks in between.
+/// one is still being prepared, so the link never breaks in between. A
+/// pre-release only counts while no normal release has files: nobody should get
+/// a test version because the normal one has no recommended file yet.
 pub async fn latest_recommended_release(db: &MySqlPool, slug: &str) -> Result<Option<Release>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {RELEASE_COLUMNS} FROM releases r JOIN projects p ON p.id = r.project_id \
          JOIN files f ON f.id = r.recommended_file_id AND f.status IN ('ready', 'hashing') \
          WHERE p.slug = ? AND p.review_status = 'approved' AND r.review_status = 'approved' \
-         ORDER BY r.released_at DESC, r.id DESC LIMIT 1"
+         AND (r.prerelease = 0 OR NOT EXISTS (SELECT 1 FROM releases n \
+           JOIN files nf ON nf.release_id = n.id AND nf.status IN ('ready', 'hashing') \
+           WHERE n.project_id = r.project_id AND n.prerelease = 0 \
+           AND n.review_status = 'approved')) \
+         ORDER BY r.prerelease, r.released_at DESC, r.id DESC LIMIT 1"
     )))
     .bind(slug)
     .fetch_optional(db)

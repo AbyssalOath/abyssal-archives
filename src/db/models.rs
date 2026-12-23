@@ -62,6 +62,8 @@ pub struct Release {
     pub version: String,
     pub notes_md: String,
     pub released_at: Date,
+    /// A test version; "latest" skips it while there is a normal release.
+    pub prerelease: bool,
     /// Detached ASCII-armored signature of SHA256SUMS (made off-server).
     pub sums_signature: Option<String>,
     /// SHA-256 of the SHA256SUMS content the signature was made for.

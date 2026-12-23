@@ -44,6 +44,8 @@ pub struct AppState {
     pub strippers: Arc<StripperRegistry>,
     /// Short content hash of the stylesheet, used for cache busting.
     pub css_version: Arc<str>,
+    /// The same for the tab icon.
+    pub icon_version: Arc<str>,
     /// The same for static/passkeys.js.
     pub script_version: Arc<str>,
     /// Open passkey prompts.
@@ -125,6 +127,7 @@ impl AppState {
             strippers: Arc::new(StripperRegistry::new()),
             verifying: Arc::new(Mutex::new(HashSet::new())),
             css_version: util::sha256_hex(crate::routes::public::STYLE_CSS.as_bytes())[..12].into(),
+            icon_version: util::sha256_hex(crate::routes::public::ICON_SVG.as_bytes())[..12].into(),
             script_version: util::sha256_hex(crate::passkeys::SCRIPT.as_bytes())[..12].into(),
             passkey_challenges: Arc::default(),
             r2: Arc::new(RwLock::new(r2)),

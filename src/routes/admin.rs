@@ -552,6 +552,8 @@ struct ReleaseForm {
     notes_md: String,
     #[serde(default)]
     released_at: String,
+    /// Checkbox: present when ticked.
+    prerelease: Option<String>,
 }
 
 /// Validated release fields.
@@ -595,6 +597,7 @@ struct ReleaseFields {
     version: String,
     notes_md: String,
     released_at: String,
+    prerelease: bool,
 }
 
 impl From<&ReleaseForm> for ReleaseFields {
@@ -603,6 +606,7 @@ impl From<&ReleaseForm> for ReleaseFields {
             version: f.version.clone(),
             notes_md: f.notes_md.clone(),
             released_at: f.released_at.clone(),
+            prerelease: f.prerelease.is_some(),
         }
     }
 }
@@ -611,6 +615,7 @@ struct ReleaseRow {
     id: i64,
     version: String,
     date: String,
+    prerelease: bool,
     review_status: String,
     review_note: String,
 }
@@ -639,6 +644,7 @@ async fn render_releases(
             id: r.id,
             version: r.version,
             date: r.released_at.day_text(),
+            prerelease: r.prerelease,
             review_status: r.review_status,
             review_note: r.review_note.unwrap_or_default(),
         })
@@ -687,6 +693,7 @@ async fn release_create(
             &v.version,
             &f.notes_md,
             v.released_at,
+            f.prerelease.is_some(),
         )
         .await
         {
@@ -742,6 +749,7 @@ async fn release_edit_page(
             version: r.version,
             notes_md: r.notes_md,
             released_at: r.released_at.day_text(),
+            prerelease: r.prerelease,
         },
         error: None,
     })
@@ -766,6 +774,7 @@ async fn release_update(
             &v.version,
             &f.notes_md,
             v.released_at,
+            f.prerelease.is_some(),
             review,
         )
         .await
@@ -778,6 +787,7 @@ async fn release_update(
                         &old.released_at.day_text(),
                         &v.released_at.day_text(),
                     )
+                    .flag("pre-release", old.prerelease, f.prerelease.is_some())
                     .text("notes", &old.notes_md, &f.notes_md);
                 let detail = edit_detail(&changes, resubmits);
                 let target = format!("{}/{}", project.slug, old.version);

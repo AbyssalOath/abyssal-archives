@@ -4,6 +4,16 @@ Notable changes to this project, newest first.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+### Added
+
+- **Pre-releases:** mark a beta or release candidate as such. It gets a badge, and "latest"
+  skips it while the project has a normal release.
+- **Source code link** in the footer, as the AGPL asks. If you run a modified version, set
+  `SOURCE_URL` in `.env` to where its code is.
+- A browser tab icon.
+
 ## [0.1.0] - 2026-12-23
 
 The first release: a small, self-hosted file hosting site in the style of SourceForge.

@@ -2,8 +2,9 @@
 {% block content %}
 <article class="project">
   <p class="crumbs"><a href="/p/{{ slug }}">{{ name }}</a> /</p>
-  <h1>{{ name }} {{ r.version }}{% if is_latest %} <span class="badge">Latest</span>{% endif %}</h1>
+  <h1>{{ name }} {{ r.version }}{% if is_latest %} <span class="badge">Latest</span>{% endif %}{% if r.prerelease %} <span class="badge badge-pre">Pre-release</span>{% endif %}</h1>
   <p class="muted"><time datetime="{{ r.date }}">{{ r.date }}</time> · {{ r.file_count }} files, {{ r.total_size }}</p>
+  {% if r.prerelease %}<p>This is a test version and may have more problems than a normal release.{% if !is_latest %} The latest release is at <a href="/p/{{ slug }}/latest">/p/{{ slug }}/latest</a>.{% endif %}</p>{% endif %}
   {% if let Some(url) = r.recommended_url %}
   <p><a class="btn btn-download glow" href="{{ url }}">Download the recommended file</a></p>
   {% endif %}

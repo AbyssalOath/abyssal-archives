@@ -38,6 +38,9 @@ use crate::views::{Layout, render};
 
 /// The whole theme, compiled into the binary.
 pub const STYLE_CSS: &str = include_str!("../../static/style.css");
+/// The browser tab icon; the .ico (made from it) is for browsers without SVG icons.
+pub const ICON_SVG: &str = include_str!("../../static/favicon.svg");
+const ICON_ICO: &[u8] = include_bytes!("../../static/favicon.ico");
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -61,6 +64,8 @@ pub fn routes() -> Router<AppState> {
         .route("/gpg.pub", get(gpg_public_key))
         .route("/healthz", get(healthz))
         .route("/static/style.css", get(stylesheet))
+        .route("/static/favicon.svg", get(icon_svg))
+        .route("/favicon.ico", get(icon_ico))
         .route("/static/passkeys.js", get(passkey_script))
 }
 
@@ -194,6 +199,7 @@ pub struct FolderSummary {
 pub struct ReleaseView {
     pub version: String,
     pub date: String,
+    pub prerelease: bool,
     pub notes_html: String,
     /// /p/<project>/<version>.
     pub page_url: String,
@@ -321,6 +327,7 @@ fn release_view(
         page_url: base,
         version: r.version,
         date: r.released_at.day_text(),
+        prerelease: r.prerelease,
         notes_html: markdown::render(&r.notes_md),
         main,
         folders,
@@ -511,6 +518,7 @@ struct FilesJson {
     project: String,
     version: String,
     released_at: String,
+    prerelease: bool,
     /// Path of the recommended file, if any.
     recommended: Option<String>,
     files: Vec<FileJson>,
@@ -568,6 +576,7 @@ async fn files_json(
         project: p.slug,
         version: r.version,
         released_at: r.released_at.day_text(),
+        prerelease: r.prerelease,
     };
     let json = serde_json::to_string_pretty(&body).map_err(AppError::internal)?;
     let mut resp = Response::new(Body::from(json + "\n"));
@@ -895,7 +904,7 @@ async fn stylesheet(
     headers: HeaderMap,
 ) -> Response {
     let kind = "text/css; charset=utf-8";
-    static_text(kind, STYLE_CSS, &st.css_version, q, &headers)
+    static_file(kind, STYLE_CSS, &st.css_version, q, &headers)
 }
 
 /// The passkey script, cached like the stylesheet.
@@ -905,7 +914,7 @@ async fn passkey_script(
     headers: HeaderMap,
 ) -> Response {
     let kind = "text/javascript; charset=utf-8";
-    static_text(
+    static_file(
         kind,
         crate::passkeys::SCRIPT,
         &st.script_version,
@@ -914,9 +923,25 @@ async fn passkey_script(
     )
 }
 
-fn static_text(
+async fn icon_svg(
+    State(st): State<AppState>,
+    Query(q): Query<CssQuery>,
+    headers: HeaderMap,
+) -> Response {
+    static_file("image/svg+xml", ICON_SVG, &st.icon_version, q, &headers)
+}
+
+async fn icon_ico(
+    State(st): State<AppState>,
+    Query(q): Query<CssQuery>,
+    headers: HeaderMap,
+) -> Response {
+    static_file("image/x-icon", ICON_ICO, &st.icon_version, q, &headers)
+}
+
+fn static_file(
     kind: &'static str,
-    body: &'static str,
+    body: impl Into<Body>,
     version: &str,
     q: CssQuery,
     headers: &HeaderMap,
@@ -943,7 +968,7 @@ fn static_text(
             (header::CACHE_CONTROL, cache.to_string()),
             (header::ETAG, etag),
         ],
-        body,
+        body.into(),
     )
         .into_response()
 }

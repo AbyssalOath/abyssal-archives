@@ -9,8 +9,8 @@
 | `/p/<project>/<version>/<path>` | **the file itself**, e.g. `.../v0.1.0/sources/a.tar.gz` |
 | `/p/<project>/<version>/SHA256SUMS`, `SHA512SUMS` | checksums of every file, by path |
 | `/p/<project>/<version>/SHA256SUMS.asc` | detached signature, when published (docs/VERIFYING.md) |
-| `/p/<project>/<version>/files.json` | path, size, SHA-256, SHA-512 and URL of every file |
-| `/p/<project>/latest` | redirects to the page of the newest published release that has files |
+| `/p/<project>/<version>/files.json` | path, size, SHA-256, SHA-512 and URL of every file, and whether it is a pre-release |
+| `/p/<project>/latest` | redirects to the page of the newest published release that has files (not a pre-release, see below) |
 | `/p/<project>/latest/download` | redirects (once) to the newest **recommended** file |
 | `/download/<id>` | older per-file links; keep working |
 
@@ -66,6 +66,11 @@ and also if you publish early:
   version; the release's Files page says so.
 - It answers 404 with an explanation when no published release has a
   recommended file, or for a moment while that file's hashes are recomputed.
+
+**Pre-releases:** tick **Pre-release** on a beta or release candidate. It is public and
+listed with a badge, but both "latest" links, the "Latest" badge and the home page skip
+it while the project has a normal release with files. Untick it to promote the release.
+A project with only pre-releases uses the newest of those.
 
 **Unpublishing** a release (**Back to draft** in the Publishing box on its Files
 page; **Unpublish** for a member's release) makes all of
@@ -150,7 +155,7 @@ every download.
 
 ### (a) Cloudflare R2 (built in, optional, experimental)
 
-> **Experimental in v0.1.0.** It is tested against a local S3 server, but has seen
+> **Experimental.** It is tested against a local S3 server, but has seen
 > little use with real buckets. This server always keeps the master copy, so you can
 > turn it off at any time without losing files or changing links.
 
@@ -181,7 +186,7 @@ How it works here:
 - The copies are stored with `Cache-Control: no-store`, so Cloudflare does not
   keep them after they are deleted. Every download is then one R2 request
   (files over 512 MB were never cached on the Free, Pro and Business plans
-  anyway). Versions before 0.1.1 allowed caching for a day; after the upgrade
+  anyway). Code from before v0.1.0 allowed caching for a day; after the upgrade
   the sync changes existing copies in place, without uploading them again.
   What Cloudflare cached before that can stay for up to a day: to clear it at
   once, use **Caching, Configuration, Purge Everything** in the dashboard.

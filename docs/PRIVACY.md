@@ -16,8 +16,8 @@ language. "The operator" is whoever runs this site.
 - **Images in project descriptions** can only come from this site; links to
   images on other servers are removed, because loading them would tell those
   servers your IP address.
-- **Links to other sites** (mirrors, links in descriptions) carry
-  `rel="noopener noreferrer nofollow"` and public pages send
+- **Links to other sites** (mirrors, links in descriptions, "Source code" in the footer) carry
+  `rel="noopener noreferrer"` and public pages send
   `Referrer-Policy: no-referrer`, so the other site is not told which page you
   came from. (The admin and login pages use `same-origin`: the browser then
   tells only this site where a form was submitted from, which the CSRF

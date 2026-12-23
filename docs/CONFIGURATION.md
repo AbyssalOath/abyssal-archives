@@ -61,6 +61,7 @@ lists every problem at once.
 | `UPDATES_HOST_PATH` | `./data/updates` | Where the website leaves update requests for the host |
 | `UPDATE_START_TIMEOUT_SECS` | `900` | How long a new version may take to start before it is undone |
 | `UPDATE_REPO` | `AbyssalOath/abyssal-archives` | For forks that publish their own releases |
+| `SOURCE_URL` | the `UPDATE_REPO` page on GitHub | "Source code" link in the footer. **Set it if you changed the code:** the AGPL requires offering your version's source to the site's users |
 | `BACKUP_DIR`, `BACKUP_AGE_RECIPIENT`, `BACKUP_GPG_RECIPIENT` | see [docs/BACKUP.md](BACKUP.md) | Where backups go, and who can decrypt them |
 | `APP_MEMORY_LIMIT`, `APP_CPUS`, `APP_PIDS_LIMIT` | `1g`, `2`, `256` | App container limits |
 | `DB_PUBLISH` | `false` | Publish MariaDB on 127.0.0.1:`DB_PORT` |

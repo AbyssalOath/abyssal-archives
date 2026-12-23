@@ -63,6 +63,9 @@ pub struct Config {
     pub update_check_hourly: bool,
     /// owner/name of the repository releases come from.
     pub update_repo: String,
+    /// Linked in the footer of every page. The AGPL asks whoever runs a modified
+    /// version for others to offer its source, so there is no way to hide it.
+    pub source_url: String,
     /// GitHub's API; UPDATE_API_OVERRIDE is for tests.
     pub update_api: String,
     /// Folder shared with scripts/updater.sh on the host.
@@ -314,6 +317,11 @@ impl Config {
         {
             errors.push("UPDATE_REPO must look like owner/name".into());
         }
+        let source_url =
+            get("SOURCE_URL").unwrap_or_else(|| format!("https://github.com/{update_repo}"));
+        if !url::Url::parse(&source_url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+            errors.push("SOURCE_URL must be a full http:// or https:// address".into());
+        }
         let update_api =
             get("UPDATE_API_OVERRIDE").unwrap_or_else(|| "https://api.github.com".into());
         let updates_path = get("UPDATES_PATH").map(PathBuf::from);
@@ -355,6 +363,7 @@ impl Config {
             federation_enabled,
             update_check_hourly,
             update_repo,
+            source_url,
             update_api,
             updates_path,
             qbt_url,
@@ -633,6 +642,21 @@ mod tests {
         assert!(!c.federation_enabled);
         assert!(!c.update_check_hourly, "no request nobody asked for");
         assert!(cfg(&[BASE, &[("UPDATE_REPO", "a/b/c")]].concat()).is_err());
+        assert_eq!(
+            c.source_url,
+            "https://github.com/AbyssalOath/abyssal-archives"
+        );
+        let source = |k, v| cfg(&[BASE, &[(k, v)]].concat()).map(|c| c.source_url);
+        assert_eq!(
+            source("UPDATE_REPO", "me/fork").unwrap(),
+            "https://github.com/me/fork"
+        );
+        assert_eq!(
+            source("SOURCE_URL", "https://git.example.org/x").unwrap(),
+            "https://git.example.org/x"
+        );
+        assert!(source("SOURCE_URL", "javascript:alert(1)").is_err());
+        assert!(source("SOURCE_URL", "git.example.org/x").is_err());
         assert_eq!(c.qbt_url, None);
         let sec = &c.security;
         assert_eq!(sec.session_idle.as_secs(), 30 * 60);

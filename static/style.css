@@ -155,6 +155,8 @@ main { flex: 1; padding-bottom: 2rem; }
   border-radius: var(--radius); font-size: 0.85em; color: var(--fg-strong);
 }
 
+.badge-pre { border-style: dashed; color: var(--fg-muted); }
+
 .release-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; margin-bottom: 0.75rem; }
 .release-latest { border-color: var(--border-strong); }
 

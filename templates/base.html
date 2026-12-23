@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {% if let Some(secs) = l.refresh %}<meta http-equiv="refresh" content="{{ secs }}">
 {% endif %}<title>{% if !l.title.is_empty() %}{{ l.title }} · {% endif %}{{ l.site.name }}</title>
+<link rel="icon" href="/favicon.ico?v={{ l.icon_version }}" sizes="32x32">
+<link rel="icon" href="/static/favicon.svg?v={{ l.icon_version }}" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css?v={{ l.css_version }}">
 </head>
 <body>
@@ -49,6 +51,7 @@
 <footer class="site-footer">
   <div class="wrap">
     <p>{% if l.site.footer.is_empty() %}&copy; {{ l.year }} {{ l.site.name }}{% else %}{{ l.site.footer }}{% endif %}
+    · <a href="{{ l.source_url }}" rel="noopener noreferrer">Source code</a>
     {% if l.nav.is_none() %}· <a href="/login">Login</a>{% endif %}</p>
   </div>
 </footer>

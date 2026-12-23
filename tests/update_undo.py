@@ -282,16 +282,16 @@ def setup():
         edit(os.path.join(tree, "install.sh"), lambda t: t.replace(
             "ensure_default SNAPSHOT_KEEP 3\n", "ensure_default SNAPSHOT_KEEP 3\nensure_default BRAND_NEW_SETTING yes\n"))
 
-    publish("0.1.1", app + "LABEL v=1\n", new_files)
+    publish("9.0.1", app + "LABEL v=1\n", new_files)
     # Changes the database, then fails.
     broken = (f'FROM {DB_IMAGE}\nENTRYPOINT ["bash", "-c", "'
               'u=${DATABASE_URL#mysql://}; p=${u#*:}; p=${p%%@*}; '
               'mariadb -hmariadb -ufilehost -p$p filehost -e \'DROP TABLE recovery_codes, user_recovery_codes, sessions; '
               'UPDATE projects SET name=1; CREATE TABLE half_done (id INT)\'; '
               'mariadb -hmariadb -ufilehost -p$p filehost -e \'UPDATE projects SET name=1; CREATE TABLE IF NOT EXISTS half_done (id INT)\'; exit 1"]\n')
-    publish("0.1.2", broken)
-    publish("0.1.3", f'FROM {DB_IMAGE}\nENTRYPOINT ["sleep", "infinity"]\n')
-    latest("0.1.1")
+    publish("9.0.2", broken)
+    publish("9.0.3", f'FROM {DB_IMAGE}\nENTRYPOINT ["sleep", "infinity"]\n')
+    latest("9.0.1")
 
     site = Site()
     site.before, site.admin, site.here, site.env_file = fingerprint(), admin, here, env_file
@@ -303,7 +303,7 @@ def update_and_undo(site):
     before, admin, here, env_file = site.before, site.admin, site.here, site.env_file
     downloads_work = site.downloads_work
     step("refusals change nothing")
-    check("0.1.1 is available" in run("scripts/update.sh", "check"), "finds the new version")
+    check("9.0.1 is available" in run("scripts/update.sh", "check"), "finds the new version")
 
     def refused(message, *args, **env):
         out = run("scripts/update.sh", "apply", *args, "--yes", ok=False, **env)
@@ -314,32 +314,32 @@ def update_and_undo(site):
     refused("Does that release exist", "9.9.9")
     out = run("scripts/update.sh", "apply", ok=False, stdin="no\n")
     check("Nothing was changed" in out, "asks first")
-    bad = os.path.join(WEB, "v0.1.1")
+    bad = os.path.join(WEB, "v9.0.1")
     good = os.path.join(WORK, "good")
     shutil.copytree(bad, good)
 
     def tampered(message, change):
         change()
-        refused(message, "0.1.1")
+        refused(message, "9.0.1")
         shutil.rmtree(bad)
         shutil.copytree(good, bad)
 
     def swap_image():
-        edit(os.path.join(bad, "abyssal-archives-0.1.1-image.txt"), lambda t: t.replace("sha256:", "sha256:0")[:-2] + "\n")
+        edit(os.path.join(bad, "abyssal-archives-9.0.1-image.txt"), lambda t: t.replace("sha256:", "sha256:0")[:-2] + "\n")
 
     def swap_all():
-        run("scripts/release.sh", "image", "0.1.1", bad, REGISTRY + "@sha256:" + "0" * 64)
+        run("scripts/release.sh", "image", "9.0.1", bad, REGISTRY + "@sha256:" + "0" * 64)
 
     tampered("do not match their signed checksums", swap_image)
-    tampered("SIGNATURE OF VERSION 0.1.1 IS NOT VALID", swap_all)
-    tampered("SIGNATURE OF VERSION 0.1.1 IS NOT VALID", lambda: sign(bad, "stranger.key"))
+    tampered("SIGNATURE OF VERSION 9.0.1 IS NOT VALID", swap_all)
+    tampered("SIGNATURE OF VERSION 9.0.1 IS NOT VALID", lambda: sign(bad, "stranger.key"))
     tampered("Could not download", lambda: os.remove(os.path.join(bad, "SHA256SUMS.txt.sigstore.json")))
     edit(env_file, lambda t: t.replace("STORAGE_MIN_FREE_BYTES=100M", "STORAGE_MIN_FREE_BYTES=900T"))
-    refused("Not enough free space", "0.1.1")
+    refused("Not enough free space", "9.0.1")
     edit(env_file, lambda t: t.replace("STORAGE_MIN_FREE_BYTES=900T", "STORAGE_MIN_FREE_BYTES=100M"))
     sql("INSERT INTO import_batches (id, release_id, source) VALUES (99, 1, 'cli')")
     sql("INSERT INTO import_items (batch_id, path, size_bytes) VALUES (99, 'x', 1)")
-    refused("An import is running", "0.1.1")
+    refused("An import is running", "9.0.1")
     sql("DELETE FROM import_batches WHERE id = 99; ALTER TABLE import_batches AUTO_INCREMENT = 1; "
         "ALTER TABLE import_items AUTO_INCREMENT = 1")
     same(before, fingerprint(), "nothing changed")
@@ -347,7 +347,7 @@ def update_and_undo(site):
 
     step("update")
     out = run("scripts/update.sh", "apply", stdin="update\n")
-    check(version() == "0.1.1" and "Updated to 0.1.1" in out, "new version")
+    check(version() == "9.0.1" and "Updated to 9.0.1" in out, "new version")
     check(os.path.isfile(os.path.join(SITE, "docs/NEW.md"))
           and not os.path.exists(os.path.join(SITE, "docs/VERIFYING.md")), "program files replaced")
     env_now = open(env_file).read()
@@ -362,7 +362,7 @@ def update_and_undo(site):
     check(links == ["2"], "stored files take no extra space")
     with open(os.path.join(SITE, "docs/NEW.md"), "a") as f:
         f.write("changed here\n")
-    refused("changed here", "0.1.2")
+    refused("changed here", "9.0.2")
     with open(os.path.join(SITE, "docs/NEW.md"), "w") as f:
         f.write("new\n")
 
@@ -410,7 +410,7 @@ def update_and_undo(site):
 def failures(site):
     before, admin = site.before, site.admin
     step("versions that do not work undo themselves")
-    for bad_version in ("0.1.2", "0.1.3"):
+    for bad_version in ("9.0.2", "9.0.3"):
         out = run("scripts/update.sh", "apply", bad_version, "--yes", ok=False)
         if "as before" not in out:
             raise AssertionError(out)
@@ -422,13 +422,13 @@ def kills(site):
     before, downloads_work = site.before, site.downloads_work
     step("killed at every step")
     for at in ("snapshot", "copied", "switch", "start"):
-        killed_at(at, "scripts/update.sh", "apply", "0.1.1", "--yes")
+        killed_at(at, "scripts/update.sh", "apply", "9.0.1", "--yes")
         if at == "switch":
             # Killed again while the snapshot is being put back.
             killed_at("files", "scripts/rollback.sh", "resume")
         out = run("scripts/rollback.sh", "resume")
         if at == "start":
-            check(version() == "0.1.1" and downloads_work(), "start: the update is finished")
+            check(version() == "9.0.1" and downloads_work(), "start: the update is finished")
         else:
             same(before, fingerprint(), f"{at}: as before the update")
     newest = snapshots()[0]
@@ -473,7 +473,7 @@ def website(site):
 
     path = "/w/site/data/updates/request/request"
     for what, command in (
-            ("a shell command", f"echo 'update 0.1.1;touch /tmp/x' > {path}"), ("an older version", f"echo 'update 0.0.1' > {path}"),
+            ("a shell command", f"echo 'update 9.0.1;touch /tmp/x' > {path}"), ("an older version", f"echo 'update 0.0.1' > {path}"),
             ("an unknown snapshot", f"echo 'undo ../../x' > {path}"), ("something else", f"echo rm > {path}"),
             ("a link", f"ln -s /w/site/.env {path}"), ("a pipe", f"mkfifo {path}"), ("a folder", f"mkdir -p {path}/x")):
         leave(command)
@@ -502,7 +502,7 @@ def install(site):
     run("docker", "compose", "down", "-v")
     env_text = open(site.env_file).read()
     root("find /w/site -mindepth 1 -delete")
-    run("cp", "-a", os.path.join(WORK, "tree-0.1.1") + "/.", SITE, cwd=WORK)
+    run("cp", "-a", os.path.join(WORK, "tree-9.0.1") + "/.", SITE, cwd=WORK)
     for key in ("APP_IMAGE_SOURCE", "UPDATE_CHECK_HOURLY", "UPDATER_SERVICE", "SNAPSHOT_KEEP"):
         env_text = re.sub(rf"(?m)^{key}=.*\n", "", env_text)
     with open(site.env_file, "w") as f:
@@ -512,7 +512,7 @@ def install(site):
     # This checkout is not the tagged release: build it (from a quick Dockerfile).
     git = ("git", "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
     with open(os.path.join(SITE, "Dockerfile"), "w") as f:
-        f.write(f"FROM {REGISTRY}:0.1.1\nLABEL v=built\n")
+        f.write(f"FROM {REGISTRY}:9.0.1\nLABEL v=built\n")
     run(*git, "commit", "-q", "-a", "-m", "local work")
     # Docker's own builder, as on a server: CI's runs in a container, which cannot reach a registry on 127.0.0.1.
     out = run("./install.sh", stdin="y\nn\n", BUILDX_BUILDER="default")
@@ -520,18 +520,18 @@ def install(site):
     env_text = open(site.env_file).read()
     check("UPDATE_CHECK_HOURLY=true" in env_text and "UPDATER_SERVICE=false" in env_text, "answers are kept")
     run("git", "reset", "-q", "--hard", "HEAD~1")
-    run("git", "tag", "v0.1.1")
+    run("git", "tag", "v9.0.1")
     out = run("./install.sh")
-    check("Downloading version 0.1.1" in out, "the release is downloaded")
+    check("Downloading version 9.0.1" in out, "the release is downloaded")
     run("docker", "compose", "up", "-d", "--wait", "app")
     check(run(*label).strip() == "1" and Browser().get("/setup")[0] == 200, "and runs")
 
     # A bad signature stops the install; it does not fall back to anything.
     run("docker", "compose", "down")
     run("docker", "image", "rm", f"{PROJECT}-app:latest")
-    sign(os.path.join(WEB, "v0.1.1"), "stranger.key")
+    sign(os.path.join(WEB, "v9.0.1"), "stranger.key")
     out = run("./install.sh", ok=False)
-    check("SIGNATURE OF VERSION 0.1.1 IS NOT VALID" in out and "Stopping here" in out, "a foreign signature stops it")
+    check("SIGNATURE OF VERSION 9.0.1 IS NOT VALID" in out and "Stopping here" in out, "a foreign signature stops it")
     check(not run("docker", "compose", "ps", "-q").strip(), "nothing was started")
 
 

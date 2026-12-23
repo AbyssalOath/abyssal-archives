@@ -17,7 +17,7 @@
   <tbody>
   {% for r in releases %}
   <tr>
-    <td>{{ r.version }}</td>
+    <td>{{ r.version }}{% if r.prerelease %} <span class="badge">Pre-release</span>{% endif %}</td>
     <td>{{ r.date }}</td>
     <td>{% let rs = r.review_status.as_str() %}{% include "admin/_review_badge.html" %}
       {% if !r.review_note.is_empty() %}<span class="review-note">{{ r.review_note }}</span>{% endif %}</td>

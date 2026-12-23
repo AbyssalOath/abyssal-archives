@@ -12,7 +12,7 @@
   {% for r in releases %}
   <section class="card release{% if r.version == latest %} release-latest glow{% endif %}" aria-labelledby="rel-{{ loop.index }}">
     <header class="release-head">
-      <h3 id="rel-{{ loop.index }}"><a href="{{ r.page_url }}">{{ r.version }}</a>{% if r.version == latest %} <span class="badge">Latest</span>{% endif %}</h3>
+      <h3 id="rel-{{ loop.index }}"><a href="{{ r.page_url }}">{{ r.version }}</a>{% if r.version == latest %} <span class="badge">Latest</span>{% endif %}{% if r.prerelease %} <span class="badge badge-pre">Pre-release</span>{% endif %}</h3>
       <time datetime="{{ r.date }}" class="muted">{{ r.date }}</time>
     </header>
     {% if r.version == latest && !r.notes_html.is_empty() %}<div class="prose">{{ r.notes_html|safe }}</div>{% endif %}

@@ -168,6 +168,8 @@ async fn drafts_and_old_names() {
     drafts().await;
     old_names().await;
     name_ownership().await;
+    prereleases().await;
+    footer_and_icon().await;
 }
 
 async fn drafts() {
@@ -455,4 +457,136 @@ async fn name_ownership() {
     }
     bob.project(&s.db, "squat-1").await;
     bob.project(&s.db, "squat-2").await;
+}
+
+/// "latest" never leads to a test version while there is a normal release.
+async fn prereleases() {
+    let (mut s, mut admin) = site().await;
+    let tool = admin.project(&s.db, "tool").await;
+    let public = |v: &str| format!("/p/tool/{v}");
+    let mut releases = Vec::new();
+    for (version, date, pre) in [
+        ("v1-rc", "2026-01-01", true),
+        ("v2-rc", "2026-02-01", true),
+        ("v1", "2026-01-15", false),
+    ] {
+        let id = admin.release(tool, version).await;
+        let mut fields = vec![("version", version), ("released_at", date)];
+        if pre {
+            fields.push(("prerelease", "1"));
+        }
+        admin.ok(&format!("/releases/{id}/edit"), &fields).await;
+        let file: i64 = sqlx::query_scalar("SELECT id FROM files WHERE release_id = ?")
+            .bind(id)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+        releases.push((id, file));
+    }
+    let [rc1, rc2, v1] = releases[..] else {
+        unreachable!()
+    };
+
+    // Only pre-releases: the newest of them.
+    for (id, file) in [rc1, rc2] {
+        admin.ok(&format!("/files/{file}/recommend"), &[]).await;
+        admin.action(id, "publish").await;
+    }
+    assert_eq!(
+        s.anon.get("/p/tool/latest").await.location(),
+        public("v2-rc")
+    );
+    let r = s.anon.get("/p/tool/latest/download").await;
+    assert_eq!(r.location(), "/p/tool/v2-rc/a%20b.iso");
+
+    // A normal release wins although it is older, everywhere.
+    admin.action(v1.0, "publish").await;
+    assert_eq!(s.anon.get("/p/tool/latest").await.location(), public("v1"));
+    let home = s.anon.get("/").await.text();
+    assert!(home.contains(">v1<") && !home.contains("v2-rc"), "{home}");
+    // Without a recommended file there: nothing, rather than a test version.
+    let r = s.anon.get("/p/tool/latest/download").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    admin.ok(&format!("/files/{}/recommend", v1.1), &[]).await;
+    let r = s.anon.get("/p/tool/latest/download").await;
+    assert_eq!(r.location(), "/p/tool/v1/a%20b.iso");
+
+    // Still public, and labelled.
+    let page = s.anon.get(&public("v2-rc")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.text().contains("Pre-release") && page.text().contains("test version"));
+    assert_eq!(
+        s.anon
+            .get("/p/tool")
+            .await
+            .text()
+            .matches("Pre-release")
+            .count(),
+        2
+    );
+    assert!(
+        !s.anon
+            .get(&public("v1"))
+            .await
+            .text()
+            .contains("Pre-release")
+    );
+    let json = |t: String| serde_json::from_str::<serde_json::Value>(&t).unwrap();
+    let j = json(s.anon.get("/p/tool/v2-rc/files.json").await.text());
+    assert_eq!(j["prerelease"], true);
+    let j = json(s.anon.get("/p/tool/v1/files.json").await.text());
+    assert_eq!(j["prerelease"], false);
+
+    // The form shows it, and unticking it promotes the release.
+    let edit = format!("/releases/{}/edit", rc2.0);
+    let form = admin.c.get(&format!("/admin{edit}")).await.text();
+    assert!(
+        form.contains(r#"name="prerelease" value="1" checked"#),
+        "{form}"
+    );
+    let fields = [("version", "v2-rc"), ("released_at", "2026-02-01")];
+    admin.ok(&edit, &fields).await;
+    assert_eq!(
+        s.anon.get("/p/tool/latest").await.location(),
+        public("v2-rc")
+    );
+    let log = admin.c.get("/admin/log").await.text();
+    assert!(log.contains("pre-release on"), "{log}");
+
+    // Set when creating a release, too.
+    let fields = [("version", "v3-beta"), ("prerelease", "1")];
+    admin
+        .ok(&format!("/projects/{tool}/releases"), &fields)
+        .await;
+    let sql = "SELECT prerelease FROM releases WHERE version = ?";
+    assert_eq!(id(&s.db, sql, "v3-beta").await, 1);
+}
+
+/// On every page, and without telling visitors which version runs here.
+async fn footer_and_icon() {
+    let (mut s, mut admin) = site().await;
+    let link = r#"<a href="https://github.com/AbyssalOath/abyssal-archives" rel="noopener noreferrer">Source code</a>"#;
+    let settings = [("site_name", "Drafts"), ("footer_text", "My own footer")];
+    admin.post("/settings", &settings).await;
+    for path in ["/", "/login", "/no-such-page"] {
+        let html = s.anon.get(path).await.text();
+        assert!(
+            html.contains(link) && html.contains("My own footer"),
+            "{path}: {html}"
+        );
+        assert!(!html.contains(env!("CARGO_PKG_VERSION")), "{path}");
+    }
+    assert!(admin.c.get("/admin").await.text().contains(link));
+
+    for (path, kind) in [
+        ("/favicon.ico", "image/x-icon"),
+        ("/static/favicon.svg", "image/svg+xml"),
+    ] {
+        let r = s.anon.get(path).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert_eq!(r.headers[header::CONTENT_TYPE], kind);
+        let etag = r.headers[header::ETAG].to_str().unwrap().to_string();
+        let r = s.anon.get_with(path, "if-none-match", &etag).await;
+        assert_eq!(r.status, StatusCode::NOT_MODIFIED, "{path}");
+    }
 }

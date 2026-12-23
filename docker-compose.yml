@@ -113,6 +113,7 @@ services:
       VERIFY_PROXY_URL: ${VERIFY_PROXY_URL:-}
       UPDATE_CHECK_HOURLY: ${UPDATE_CHECK_HOURLY:-false}
       UPDATE_REPO: ${UPDATE_REPO:-}
+      SOURCE_URL: ${SOURCE_URL:-}
       UPDATES_PATH: /updates
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
     # Host bind mounts, owned by the container user (UID/GID 10001), so files

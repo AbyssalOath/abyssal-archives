@@ -17,6 +17,9 @@ pub struct Layout {
     /// Page title; the site name is appended by the base template.
     pub title: String,
     pub css_version: String,
+    pub icon_version: String,
+    /// Where the source code of this site is (SOURCE_URL).
+    pub source_url: String,
     pub year: i32,
     /// Present when signed in: the admin or member nav and sign-out form.
     pub nav: Option<Nav>,
@@ -68,6 +71,8 @@ impl AppState {
             site: self.site(),
             title: title.into(),
             css_version: self.css_version.to_string(),
+            icon_version: self.icon_version.to_string(),
+            source_url: self.config.source_url.clone(),
             year: time::OffsetDateTime::now_utc().year(),
             nav: user.map(|u| Nav {
                 username: u.username.clone(),
