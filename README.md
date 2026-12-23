@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="assets/icons/abyssal-archives-small.png" width="260" alt="Abyssal Archives: a raven and a gothic cathedral under a red moon, above an open drawer of files">
 
 # Abyssal Archives
 

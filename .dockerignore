@@ -10,4 +10,5 @@ Caddyfile
 *.bin
 *.log
 docs
+assets
 scripts
