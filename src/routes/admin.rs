@@ -20,6 +20,7 @@ use time::Date;
 use tokio::io::AsyncWriteExt;
 
 use super::auth::{Actor, AdminUser};
+use crate::audit::{Changes, note};
 use crate::config::parse_size;
 use crate::config::{Config, validate_base_url};
 use crate::dates::{self, DateText};
@@ -143,8 +144,8 @@ fn require_confirm(f: &DeleteForm, published: bool, expected: &str) -> Result<()
     Ok(())
 }
 
-/// Records a consequential action (deletions, publishing) in the audit log
-/// (/admin/log) and the server log. A failed write is logged, not fatal.
+/// [`note`] for deletions, publishing and R2 settings, which also change what
+/// may be on R2.
 pub(crate) async fn audit(
     st: &AppState,
     actor: &Actor,
@@ -152,20 +153,8 @@ pub(crate) async fn audit(
     target: &str,
     detail: Option<&str>,
 ) {
-    tracing::info!(user = %actor.username, action, target, "audit");
-    // Publishing changes and deletions change what may be on R2.
     crate::r2::wake(st);
-    if let Err(e) = queries::audit(
-        &st.db,
-        Some((actor.id, &actor.username)),
-        action,
-        target,
-        detail,
-    )
-    .await
-    {
-        tracing::error!(error = %e, "could not write the audit log");
-    }
+    note(st, actor, action, target, detail).await;
 }
 
 /// Deletes stored objects after their rows are gone. Failures only leave
@@ -213,6 +202,22 @@ async fn load_file(st: &AppState, actor: &Actor, id: i64) -> Result<FileRow, App
     Ok(f)
 }
 
+/// `project/version/path` of a file, for the audit log.
+async fn file_target(st: &AppState, actor: &Actor, f: &FileRow) -> Result<String, AppError> {
+    let (p, r) = load_release(st, actor, f.release_id).await?;
+    Ok(format!("{}/{}/{}", p.slug, r.version, f.path))
+}
+
+/// An edit's changes, and whether it now waits for review.
+fn edit_detail(changes: &Changes, review: Option<&str>) -> String {
+    let suffix = if review.is_some() {
+        "; sent for review"
+    } else {
+        ""
+    };
+    format!("{}{suffix}", changes.summary())
+}
+
 /// The review state a member's new or changed project/release gets: pending
 /// while "Review member uploads" is on. None = unchanged (administrators,
 /// or review off: published directly, but an admin's rejection stands).
@@ -257,6 +262,7 @@ async fn integrity_start(
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
     crate::integrity::start(&st);
+    note(&st, &admin, "integrity-check", "file storage", None).await;
     Ok(Redirect::to("/admin").into_response())
 }
 
@@ -386,6 +392,7 @@ async fn project_create(
         Err(e) => e,
         Ok(()) => match queries::create_project(&st.db, &f.input(), actor.id, review).await {
             Ok(id) => {
+                note(&st, &actor, "create-project", &f.slug, Some(review)).await;
                 return Ok(
                     Redirect::to(&format!("{}/projects/{id}/releases", actor.base()))
                         .into_response(),
@@ -466,6 +473,13 @@ async fn project_update(
         Err(e) => e,
         Ok(()) => match queries::update_project(&st.db, id, &f.input(), review).await {
             Ok(()) => {
+                let changes = Changes::default()
+                    .value("slug", &p.slug, &f.slug)
+                    .value("name", &p.name, &f.name)
+                    .text("summary", &p.summary, &f.summary)
+                    .text("description", &p.description_md, &f.description_md);
+                let detail = edit_detail(&changes, review);
+                note(&st, &actor, "edit-project", &p.slug, Some(&detail)).await;
                 return Ok(Redirect::to(&format!("{}/projects", actor.base())).into_response());
             }
             Err(e) if is_unique_violation(&e) => format!("The slug '{}' is already taken.", f.slug),
@@ -662,6 +676,8 @@ async fn release_create(
         .await
         {
             Ok(id) => {
+                let target = format!("{}/{}", project.slug, v.version);
+                note(&st, &actor, "create-release", &target, Some(review)).await;
                 return Ok(
                     Redirect::to(&format!("{}/releases/{id}/files", actor.base())).into_response(),
                 );
@@ -738,6 +754,17 @@ async fn release_update(
         .await
         {
             Ok(()) => {
+                let changes = Changes::default()
+                    .value("version", &old.version, &v.version)
+                    .value(
+                        "date",
+                        &old.released_at.day_text(),
+                        &v.released_at.day_text(),
+                    )
+                    .text("notes", &old.notes_md, &f.notes_md);
+                let detail = edit_detail(&changes, review);
+                let target = format!("{}/{}", project.slug, old.version);
+                note(&st, &actor, "edit-release", &target, Some(&detail)).await;
                 return Ok(Redirect::to(&format!(
                     "{}/projects/{}/releases",
                     actor.base(),
@@ -1134,6 +1161,7 @@ fn files_redirect(actor: &Actor, release_id: i64, msg: &str) -> Response {
 
 /// Serves a stored file to its owner or an administrator, published or not
 /// (for checking before / during review). Never counted as a download.
+/// While it is not published, the download is in the audit log.
 async fn file_download(
     actor: Actor,
     State(st): State<AppState>,
@@ -1146,7 +1174,21 @@ async fn file_download(
     if f.status != status::READY {
         return Err(AppError::NotFound);
     }
-    crate::routes::public::serve_file(&st, f, client, method, &headers, false).await
+    let (p, r) = load_release(&st, &actor, f.release_id).await?;
+    let published = p.review_status == review::APPROVED && r.review_status == review::APPROVED;
+    let target = format!("{}/{}/{}", p.slug, r.version, f.path);
+    let get = method == Method::GET;
+    let resp = crate::routes::public::serve_file(&st, f, client, method, &headers, false).await?;
+    // Not for "not modified" and the like, which send no content.
+    if get && !published && resp.status().is_success() {
+        // Resumed and segmented downloads are several requests.
+        let part = headers
+            .get(axum::http::header::RANGE)
+            .filter(|_| resp.status() == StatusCode::PARTIAL_CONTENT)
+            .and_then(|v| v.to_str().ok());
+        note(&st, &actor, "download-unpublished", &target, part).await;
+    }
+    Ok(resp)
 }
 
 /// Marks a ready file as the release's recommended download, or clears the
@@ -1176,6 +1218,13 @@ async fn file_recommend(
         (Some(id), "recommended")
     };
     queries::set_recommended(&st.db, release.id, value).await?;
+    let action = if value.is_some() {
+        "recommend-file"
+    } else {
+        "unrecommend-file"
+    };
+    let target = file_target(&st, &actor, &file).await?;
+    note(&st, &actor, action, &target, None).await;
     Ok(files_redirect(&actor, release.id, msg))
 }
 
@@ -1204,7 +1253,8 @@ async fn import_file(
     Form(f): Form<ImportForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    load_release(&st, &admin, release_id).await?;
+    let (project, release) = load_release(&st, &admin, release_id).await?;
+    let file = f.path.clone();
     let selection = importer::Selection::File(f.path);
     match importer::queue(&st, release_id, Some(admin.id), "web", selection).await {
         Err(msg) => render_files(&st, &admin, release_id, None, Some(msg)).await,
@@ -1217,6 +1267,9 @@ async fn import_file(
             render_files(&st, &admin, release_id, None, Some(msg)).await
         }
         Ok(batch) => {
+            let target = format!("{}/{}", project.slug, release.version);
+            let detail = format!("{}: {file}", batch.summary());
+            note(&st, &admin, "import-files", &target, Some(&detail)).await;
             tokio::spawn(importer::run(st.clone(), batch, |_| {}));
             Ok(files_redirect(&admin, release_id, "import-started"))
         }
@@ -1232,12 +1285,14 @@ async fn import_all(
     Form(f): Form<ImportAllForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    load_release(&st, &admin, release_id).await?;
+    let (project, release) = load_release(&st, &admin, release_id).await?;
     let selection = importer::Selection::Folder(f.folder);
     match importer::queue(&st, release_id, Some(admin.id), "web", selection).await {
         Err(msg) => render_files(&st, &admin, release_id, None, Some(msg)).await,
         Ok(batch) => {
             let id = batch.batch_id;
+            let target = format!("{}/{}", project.slug, release.version);
+            note(&st, &admin, "import-files", &target, Some(&batch.summary())).await;
             tokio::spawn(importer::run(st.clone(), batch, |_| {}));
             Ok(Redirect::to(&format!("/admin/imports/{id}")).into_response())
         }
@@ -1319,7 +1374,8 @@ async fn file_rehash(
         return render_files(&st, &admin, file.release_id, None, Some(msg)).await;
     }
     let release_id = file.release_id;
-    tracing::info!(file_id = id, "hash recompute started");
+    let target = file_target(&st, &admin, &file).await?;
+    note(&st, &admin, "rehash-file", &target, None).await;
     tokio::spawn(run_rehash(st, file));
     Ok(files_redirect(&admin, release_id, "rehash-started"))
 }
@@ -1500,7 +1556,7 @@ async fn upload_files(
     if !st.config.allow_web_upload {
         return Err(AppError::NotFound);
     }
-    load_release(&st, &actor, release_id).await?;
+    let (project, release) = load_release(&st, &actor, release_id).await?;
     let incoming = headers
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -1663,7 +1719,9 @@ async fn upload_files(
                 if let Some(c) = caps.as_mut() {
                     c.used += digests.size;
                 }
-                tracing::info!(release_id, size = digests.size, "file uploaded");
+                let target = format!("{}/{}/{filename}", project.slug, release.version);
+                let detail = format!("{}, SHA-256 {}", human_size(digests.size), digests.sha256);
+                note(&st, &actor, "upload-file", &target, Some(&detail)).await;
                 uploaded += 1;
             }
             _ => {} // unknown fields are ignored (and drained by next_field)
@@ -1836,7 +1894,8 @@ struct AddMirrorForm {
 /// Validates and stores an admin-added mirror (approved immediately).
 async fn add_admin_mirror(
     st: &AppState,
-    file_id: i64,
+    admin: &Actor,
+    file: &FileRow,
     kind: &str,
     url: &str,
     label: &str,
@@ -1855,7 +1914,7 @@ async fn add_admin_mirror(
     queries::insert_mirror(
         &st.db,
         &NewMirror {
-            file_id,
+            file_id: file.id,
             url: &url,
             label: &label,
             kind: kind.as_str(),
@@ -1864,7 +1923,8 @@ async fn add_admin_mirror(
         },
     )
     .await?;
-    tracing::info!(file_id, kind = kind.as_str(), "mirror added");
+    let target = file_target(st, admin, file).await?;
+    note(st, admin, "mirror-add", &target, Some(&url)).await;
     Ok(Ok(()))
 }
 
@@ -1875,10 +1935,10 @@ async fn mirror_add(
     Form(f): Form<AddMirrorForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    queries::get_file(&st.db, file_id)
+    let file = queries::get_file(&st.db, file_id)
         .await?
         .ok_or(AppError::NotFound)?;
-    match add_admin_mirror(&st, file_id, &f.kind, &f.url, &f.label).await? {
+    match add_admin_mirror(&st, &admin, &file, &f.kind, &f.url, &f.label).await? {
         Ok(()) => Ok(mirrors_redirect(file_id, "added")),
         Err(e) => {
             let form = MirrorFields {
@@ -1995,17 +2055,45 @@ async fn mirror_action(
     let m = queries::get_mirror(&st.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
-    match action.as_str() {
-        "approve" => queries::set_mirror_status(&st.db, id, mirror_status::APPROVED).await?,
-        "reject" => queries::set_mirror_status(&st.db, id, mirror_status::REJECTED).await?,
+    let msg = match action.as_str() {
+        "approve" => {
+            queries::set_mirror_status(&st.db, id, mirror_status::APPROVED).await?;
+            "updated"
+        }
+        "reject" => {
+            queries::set_mirror_status(&st.db, id, mirror_status::REJECTED).await?;
+            "updated"
+        }
         "delete" => {
             queries::delete_mirror(&st.db, id).await?;
-            return Ok(mirrors_redirect(m.file_id, "deleted"));
+            "deleted"
         }
         "verify" => return start_verify(&st, &admin, m).await,
         _ => return Err(AppError::NotFound),
-    }
-    Ok(mirrors_redirect(m.file_id, "updated"))
+    };
+    note_mirror(&st, &admin, &action, &m).await?;
+    Ok(mirrors_redirect(m.file_id, msg))
+}
+
+async fn note_mirror(
+    st: &AppState,
+    admin: &Actor,
+    action: &str,
+    m: &Mirror,
+) -> Result<(), AppError> {
+    let file = queries::get_file(&st.db, m.file_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let target = file_target(st, admin, &file).await?;
+    note(
+        st,
+        admin,
+        &format!("mirror-{action}"),
+        &target,
+        Some(&m.url),
+    )
+    .await;
+    Ok(())
 }
 
 /// Starts an explicit, admin-triggered Verify of an http mirror.
@@ -2033,6 +2121,10 @@ async fn start_verify(st: &AppState, admin: &Actor, m: Mirror) -> Result<Respons
     }
     if !st.verifying.lock().unwrap().insert(m.id) {
         return err("A verification of this mirror is already running.").await;
+    }
+    if let Err(e) = note_mirror(st, admin, "verify", &m).await {
+        st.verifying.lock().unwrap().remove(&m.id);
+        return Err(e);
     }
     let (state, file_id) = (st.clone(), m.file_id);
     tokio::spawn(async move {
@@ -2077,13 +2169,13 @@ async fn file_set_mirror(
     Form(f): Form<LegacyMirrorForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    queries::get_file(&st.db, id)
+    let file = queries::get_file(&st.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
     if f.mirror_url.trim().is_empty() {
         return Ok(mirrors_redirect(id, "updated"));
     }
-    match add_admin_mirror(&st, id, "http", &f.mirror_url, "").await? {
+    match add_admin_mirror(&st, &admin, &file, "http", &f.mirror_url, "").await? {
         Ok(()) => Ok(mirrors_redirect(id, "added")),
         Err(e) => {
             render_mirrors(
@@ -2118,9 +2210,11 @@ async fn release_signature(
     Form(f): Form<SignatureForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    load_release(&st, &admin, release_id).await?;
+    let (project, release) = load_release(&st, &admin, release_id).await?;
+    let target = format!("{}/{}", project.slug, release.version);
     if f.signature.trim().is_empty() {
         queries::set_release_signature(&st.db, release_id, None).await?;
+        note(&st, &admin, "signature-remove", &target, None).await;
         return Ok(files_redirect(&admin, release_id, "signature-removed"));
     }
     let sig = match crate::checksums::validate_armored(&f.signature, "PGP SIGNATURE", 16 * 1024) {
@@ -2150,7 +2244,7 @@ async fn release_signature(
     }
     let digest = crate::util::sha256_hex(sums.as_bytes());
     queries::set_release_signature(&st.db, release_id, Some((&sig, &digest))).await?;
-    tracing::info!(release_id, "SHA256SUMS signature stored");
+    note(&st, &admin, "signature-save", &target, None).await;
     Ok(files_redirect(&admin, release_id, "signature-saved"))
 }
 
@@ -2204,13 +2298,64 @@ async fn file_delete(
 struct AuditTemplate {
     l: Layout,
     entries: Vec<crate::db::models::AuditEntry>,
+    actions: Vec<String>,
+    /// The filter in use.
+    user: String,
+    action: String,
+    failed: bool,
+    /// Link to the next page, if there is one.
+    older: Option<String>,
+    retention_days: u32,
 }
 
-/// The last 500 deletions and publishing changes.
-async fn audit_page(admin: AdminUser, State(st): State<AppState>) -> Result<Response, AppError> {
+#[derive(Deserialize)]
+struct AuditQuery {
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    action: String,
+    failed: Option<String>,
+    /// Only entries before this one (paging).
+    before: Option<i64>,
+}
+
+const AUDIT_PAGE: usize = 200;
+
+/// The audit log ([`crate::audit`]), newest first.
+async fn audit_page(
+    admin: AdminUser,
+    State(st): State<AppState>,
+    Query(q): Query<AuditQuery>,
+) -> Result<Response, AppError> {
+    let (user, action, failed) = (q.user.trim(), q.action.trim(), q.failed.is_some());
+    let before = q.before.unwrap_or(i64::MAX);
+    // One more than shown tells whether there is another page.
+    let limit = AUDIT_PAGE as i64 + 1;
+    let mut entries = queries::audit_entries(&st.db, user, action, failed, before, limit).await?;
+    let more = entries.len() > AUDIT_PAGE;
+    entries.truncate(AUDIT_PAGE);
+    let older = entries.last().filter(|_| more).map(|e| {
+        let mut p = url::form_urlencoded::Serializer::new(String::new());
+        p.append_pair("before", &e.id.to_string());
+        for (k, v) in [("user", user), ("action", action)] {
+            if !v.is_empty() {
+                p.append_pair(k, v);
+            }
+        }
+        if failed {
+            p.append_pair("failed", "1");
+        }
+        format!("/admin/log?{}", p.finish())
+    });
     render(&AuditTemplate {
         l: st.layout("Log", Some(&admin)),
-        entries: queries::recent_audit(&st.db, 500).await?,
+        entries,
+        actions: queries::audit_actions(&st.db).await?,
+        user: user.to_string(),
+        action: action.to_string(),
+        failed,
+        older,
+        retention_days: st.config.security.audit_retention_days,
     })
 }
 
@@ -2447,8 +2592,59 @@ async fn settings_save(
         )
         .await;
     }
+    let old = st.site();
+    let changes = Changes::default()
+        .value("site name", &old.name, &new.name)
+        .value("tagline", &old.tagline, &new.tagline)
+        .text("footer", &old.footer, &new.footer)
+        .value(
+            "download base URL",
+            &old.download_base_url,
+            &new.download_base_url,
+        )
+        .flag(
+            "mirrors",
+            old.external_mirrors_enabled,
+            new.external_mirrors_enabled,
+        )
+        .flag(
+            "public torrents",
+            old.torrent_dht_enabled,
+            new.torrent_dht_enabled,
+        )
+        .flag(
+            "mirror discovery",
+            old.mirror_discovery_enabled,
+            new.mirror_discovery_enabled,
+        )
+        .flag("federation", old.federation_enabled, new.federation_enabled)
+        .text("public key", &old.gpg_public_key, &new.gpg_public_key)
+        .flag(
+            "account requests",
+            old.registration_open,
+            new.registration_open,
+        )
+        .text("contact e-mail", &old.contact_email, &new.contact_email)
+        .flag(
+            "review member uploads",
+            old.review_member_uploads,
+            new.review_member_uploads,
+        )
+        .value(
+            "member upload limit",
+            &human_size(old.member_upload_limit),
+            &human_size(new.member_upload_limit),
+        )
+        .value(
+            "member quota",
+            &human_size(old.member_storage_quota),
+            &human_size(new.member_storage_quota),
+        );
+    // Require 2FA has its own entry above.
+    if !changes.is_empty() {
+        note(&st, &admin, "settings", "site", Some(&changes.summary())).await;
+    }
     st.set_site(new);
-    tracing::info!("site settings updated");
     render(&settings_template(&st, &admin, st.site(), None, None, true))
 }
 

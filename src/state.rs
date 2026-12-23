@@ -22,6 +22,9 @@ pub struct AppState {
     site: Arc<RwLock<SiteSettings>>,
     pub storage: Arc<StorageRegistry>,
     pub login_limiter: Arc<LoginLimiter>,
+    /// Second-factor attempts; cleared only by a right one, never by the
+    /// password step.
+    pub second_factor_limiter: Arc<LoginLimiter>,
     /// Account requests per IP (/register).
     pub signup_limiter: Arc<SignupLimiter>,
     /// Concurrent downloads (DOWNLOAD_MAX_CONCURRENT / _PER_IP).
@@ -91,7 +94,11 @@ impl AppState {
         let rate_limit = config.security.rate_limit_per_minute;
         let sec = config.security.clone();
         if server {
-            spawn_session_cleanup(db.clone(), config.security.session_idle.as_secs());
+            spawn_cleanup(
+                db.clone(),
+                config.security.session_idle.as_secs(),
+                config.security.audit_retention_days,
+            );
         }
         Ok(Self {
             db,
@@ -99,6 +106,7 @@ impl AppState {
             site: Arc::new(RwLock::new(site)),
             storage: Arc::new(storage),
             login_limiter: Arc::new(LoginLimiter::default()),
+            second_factor_limiter: Arc::new(LoginLimiter::default()),
             signup_limiter: Arc::new(SignupLimiter::default()),
             request_limiter: Arc::new(RequestLimiter::new(rate_limit)),
             // Downloads are counted per real client (behind a proxy too), so
@@ -204,8 +212,9 @@ impl AppState {
     }
 }
 
-/// Purges expired and idle sessions every 10 minutes.
-fn spawn_session_cleanup(db: MySqlPool, idle_secs: u64) {
+/// Purges expired and idle sessions, and audit log entries past
+/// AUDIT_RETENTION_DAYS (0 keeps them), every 10 minutes.
+fn spawn_cleanup(db: MySqlPool, idle_secs: u64, audit_days: u32) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
         loop {
@@ -214,6 +223,13 @@ fn spawn_session_cleanup(db: MySqlPool, idle_secs: u64) {
                 Ok(0) => {}
                 Ok(n) => tracing::debug!(count = n, "expired sessions purged"),
                 Err(e) => tracing::warn!(error = %e, "session cleanup failed"),
+            }
+            if audit_days > 0 {
+                match queries::delete_old_audit(&db, audit_days).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(count = n, "old audit log entries deleted"),
+                    Err(e) => tracing::warn!(error = %e, "audit log cleanup failed"),
+                }
             }
         }
     });

@@ -1,23 +1,39 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Log</h1>
-<p class="muted">Deletions and publishing changes, newest first (last 500). Also written to the server log.</p>
-{% if entries.is_empty() %}<p class="muted">Nothing logged yet.</p>{% else %}
+<p class="muted">Sign-ins, account and content changes, settings, and downloads of unpublished files, newest first.
+{% if retention_days > 0 %}Entries are deleted after {{ retention_days }} days.{% else %}Entries are kept until you remove them from the database.{% endif %}</p>
+<form method="get" action="/admin/log" class="form-inline">
+  <label for="user">Who</label>
+  <input id="user" name="user" value="{{ user }}" maxlength="64" autocomplete="off">
+  <label for="action">Action</label>
+  <select id="action" name="action">
+    <option value="">All</option>
+    {% for a in actions %}<option value="{{ a }}"{% if *a == action %} selected{% endif %}>{{ a }}</option>
+    {% endfor %}
+  </select>
+  <label class="checkbox"><input type="checkbox" name="failed" value="1"{% if failed %} checked{% endif %}> Failed only</label>
+  <button type="submit" class="btn btn-small">Filter</button>
+</form>
+{% if entries.is_empty() %}<p class="muted">Nothing found.</p>{% else %}
 <div class="table-wrap">
 <table>
-  <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">What</th><th scope="col">Details</th></tr></thead>
+  <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">From</th><th scope="col">Action</th><th scope="col">Result</th><th scope="col">What</th><th scope="col">Details</th></tr></thead>
   <tbody>
   {% for e in entries %}
   <tr>
     <td>{{ e.created_at.minute_text() }}</td>
     <td>{{ e.username }}</td>
+    <td>{% if let Some(s) = e.source %}{{ s }}{% else %}-{% endif %}</td>
     <td>{{ e.action }}</td>
-    <td><code>{{ e.target }}</code></td>
+    <td>{% if e.failed %}<strong>failed</strong>{% else %}ok{% endif %}</td>
+    <td>{% if !e.target.is_empty() %}<code>{{ e.target }}</code>{% endif %}</td>
     <td>{% if let Some(d) = e.detail %}{{ d }}{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
+{% if let Some(url) = older %}<p><a class="btn btn-small" href="{{ url }}">Older entries</a></p>{% endif %}
 {% endif %}
 {% endblock %}

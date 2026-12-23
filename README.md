@@ -177,6 +177,7 @@ lists every problem at once.
 | `SETUP_ENABLED` | `true` (install.sh sets `false` once an admin exists) | `/setup` availability |
 | `HSTS_ENABLED`, `HSTS_INCLUDE_SUBDOMAINS` | `false` | Opt-in HSTS |
 | `LOG_IP_MODE` | `truncated` | `none` / `truncated` (/24, /48) / `full` |
+| `AUDIT_RETENTION_DAYS` | `365` | Days to keep audit log entries (`0` = forever) |
 | `REQUEST_TIMEOUT_SECS`, `RATE_LIMIT_PER_MINUTE` | `30`, `600` | Request time and per-IP request budget |
 | `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP` | `1024`, `64` | Connection caps |
 | `DOWNLOAD_MAX_CONCURRENT`, `DOWNLOAD_MAX_PER_IP` | `64`, `4` | Concurrent downloads |

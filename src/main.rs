@@ -74,9 +74,14 @@ async fn admin_command(args: &[String]) -> ExitCode {
     };
     let result = async {
         let db = filehost::db::connect_and_migrate(&config.database_url).await?;
-        Ok::<u64, anyhow::Error>(
-            filehost::db::queries::reset_2fa(&db, args.get(1).map(String::as_str)).await?,
-        )
+        let user = args.get(1).map(String::as_str);
+        let n = filehost::db::queries::reset_2fa(&db, user).await?;
+        if n > 0 {
+            let detail = format!("{n} account(s)");
+            let target = user.unwrap_or("all accounts");
+            filehost::audit::command(&db, "account-reset-2fa", target, Some(&detail)).await;
+        }
+        Ok::<u64, anyhow::Error>(n)
     }
     .await;
     match result {
@@ -192,6 +197,13 @@ async fn import_command(args: &[String]) -> ExitCode {
         }
     };
     let batch_id = batch.batch_id;
+    filehost::audit::command(
+        &st.db,
+        "import-files",
+        &format!("{slug}/{version}"),
+        Some(&batch.summary()),
+    )
+    .await;
     for (path, why) in &batch.refused {
         println!("REFUSED  {path}: {why}");
     }

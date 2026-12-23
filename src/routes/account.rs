@@ -13,9 +13,10 @@ use axum_extra::extract::cookie::CookieJar;
 use serde::Deserialize;
 
 use super::auth::{
-    Actor, check_current_password, hash_password, password_problem, restart_session,
+    Actor, check_current_password, hash_password, lockout_note, password_problem, restart_session,
     second_factor_ok,
 };
+use crate::audit;
 use crate::dates::DateText;
 use crate::db::queries;
 use crate::error::AppError;
@@ -108,7 +109,7 @@ async fn password_change(
     queries::update_password(&st.db, admin.id, &hash).await?;
     // Every other session ends; this browser gets a fresh one.
     let jar = restart_session(&st, jar, &admin).await?;
-    tracing::info!("password changed; other sessions ended");
+    audit::note(&st, &admin, "password-change", "", None).await;
     Ok((
         jar,
         Redirect::to(&format!("{}/password?msg=changed", admin.base())),
@@ -318,7 +319,7 @@ async fn twofa_confirm(
     };
     let v = if ok {
         queries::enable_totp(&st.db, user.id).await?;
-        tracing::info!("authenticator app added");
+        audit::note(&st, &user, "2fa-app-add", "", None).await;
         View {
             new_codes: codes_if_none(&st, &user).await?,
             done: Some("Authenticator app added."),
@@ -350,7 +351,7 @@ async fn twofa_recovery(
     } else if !queries::has_2fa(&st.db, user.id).await? {
         View::error("Set up an authenticator app or a passkey first.")
     } else {
-        tracing::info!("recovery codes regenerated");
+        audit::note(&st, &user, "recovery-codes", "", Some("new ones made")).await;
         View {
             new_codes: issue_codes(&st, &user).await?,
             ..View::default()
@@ -369,7 +370,7 @@ async fn method_removed(
 ) -> Result<Response, AppError> {
     if !queries::has_2fa(&st.db, user.id).await? {
         queries::reset_2fa(&st.db, Some(&user.username)).await?;
-        tracing::info!("two-factor authentication disabled");
+        audit::note(st, user, "2fa-off", "", Some("last method removed")).await;
         return Ok(Redirect::to("/login").into_response());
     }
     queries::delete_user_sessions(&st.db, user.id, Some(&user.session_hash)).await?;
@@ -402,13 +403,27 @@ async fn twofa_disable(
     if last && st.requires_2fa(user.is_admin) {
         return twofa_render(&st, &user, &headers, View::error(STILL_REQUIRED)).await;
     }
-    if !check_current_password(&st, &client, user.id, &user.username, &f.password).await?
-        || !second_factor_ok(&st, user.id, &f.code).await?
-    {
+    let password_ok =
+        check_current_password(&st, &client, user.id, &user.username, &f.password).await?;
+    let limiter = &st.second_factor_limiter;
+    if password_ok && let Err(wait) = limiter.attempt(client.ip, &user.username) {
+        return Err(AppError::TooManyRequests(format!(
+            "Too many failed attempts. Try again in {} seconds.",
+            wait.as_secs().max(1)
+        )));
+    }
+    if !password_ok || !second_factor_ok(&st, user.id, &f.code).await? {
+        // A wrong password is already in the log.
+        if password_ok {
+            let detail = lockout_note(limiter, &client, &user.username, "wrong code");
+            audit::note_failed(&st, &user, "2fa-app-remove", "", Some(&detail)).await;
+        }
         let v = View::error("Password or code is wrong.");
         return twofa_render(&st, &user, &headers, v).await;
     }
+    limiter.reset(client.ip, &user.username);
     queries::disable_totp(&st.db, user.id).await?;
+    audit::note(&st, &user, "2fa-app-remove", "", None).await;
     method_removed(&st, &user, &headers, "Authenticator app removed.").await
 }
 
@@ -496,7 +511,7 @@ async fn passkey_finish(
     let hash = passkeys::cred_hash(&passkey);
     let v = match queries::add_passkey(&st.db, user.id, &hash, &rp.id, &name, &json).await {
         Ok(()) => {
-            tracing::info!("passkey added");
+            audit::note(&st, &user, "passkey-add", &name, None).await;
             View {
                 new_codes: codes_if_none(&st, &user).await?,
                 done: Some("Passkey added."),
@@ -528,9 +543,9 @@ async fn passkey_remove(
     require_totp(&st)?;
     user.verify_csrf(&f.csrf)?;
     let rows = queries::list_passkeys(&st.db, user.id).await?;
-    if !rows.iter().any(|r| r.id == f.id) {
+    let Some(name) = rows.iter().find(|r| r.id == f.id).map(|r| r.name.clone()) else {
         return Err(AppError::NotFound);
-    }
+    };
     let last = rows.len() == 1 && queries::get_totp(&st.db, user.id).await?.totp_enabled == 0;
     if last && st.requires_2fa(user.is_admin) {
         return twofa_render(&st, &user, &headers, View::error(STILL_REQUIRED)).await;
@@ -539,5 +554,6 @@ async fn passkey_remove(
         return twofa_render(&st, &user, &headers, View::error(WRONG_PASSWORD)).await;
     }
     queries::delete_passkey(&st.db, user.id, f.id).await?;
+    audit::note(&st, &user, "passkey-remove", &name, None).await;
     method_removed(&st, &user, &headers, "Passkey removed.").await
 }

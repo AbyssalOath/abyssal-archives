@@ -240,11 +240,15 @@ pub mod item {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AuditEntry {
+    pub id: i64,
     pub created_at: PrimitiveDateTime,
     pub username: String,
     pub action: String,
     pub target: String,
     pub detail: Option<String>,
+    /// Client address per LOG_IP_MODE, if there was one.
+    pub source: Option<String>,
+    pub failed: bool,
 }
 
 /// An admin-curated mirror of a file (`file_mirrors`).

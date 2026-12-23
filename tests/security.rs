@@ -545,6 +545,26 @@ async fn login_rate_limit_and_spoofing() {
         StatusCode::TOO_MANY_REQUESTS
     );
 
+    // Nor does another spelling get around it. The database treats accented
+    // and full-width letters as plain ones, so these used to reach the
+    // account with a count of their own.
+    for (n, name) in ["ádmin", "àdmin", "ａdmin"].iter().enumerate() {
+        let mut c = Client::new(app.clone());
+        c.peer = peer(&format!("192.0.2.{}", 210 + n));
+        let r = login(&mut c, name, PW).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{name}");
+        // The same answer as for an account that does not exist.
+        let r = login(&mut c, "nosuchúser", PW).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    let mut upper = Client::new(app.clone());
+    upper.peer = peer("192.0.2.220");
+    assert_eq!(
+        login(&mut upper, "ADMIN", PW).await.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "upper case is the same account"
+    );
+
     // Generic per-IP request limit (40/min), not bypassable via XFF.
     let mut flood = Client::new(app.clone());
     flood.peer = peer("203.0.113.77");

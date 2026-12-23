@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use super::admin::audit;
 use super::auth::AdminUser;
+use crate::audit::{note, note_failed};
 use crate::dates::DateText;
 use crate::db::queries;
 use crate::error::AppError;
@@ -282,8 +283,12 @@ async fn storage_test(
         return render_storage(&st, &admin, x).await;
     }
     match r2::test_connection(&s).await {
-        Ok(steps) => x.test_steps = steps,
+        Ok(steps) => {
+            note(&st, &admin, "r2-test", &s.bucket, None).await;
+            x.test_steps = steps;
+        }
         Err((steps, e)) => {
+            note_failed(&st, &admin, "r2-test", &s.bucket, Some(&e)).await;
             x.test_steps = steps;
             x.test_error = Some(e);
         }
@@ -305,6 +310,7 @@ async fn storage_sync(
     admin.verify_csrf(&f.csrf)?;
     st.r2_status.lock().unwrap().force = true;
     r2::wake(&st);
+    note(&st, &admin, "r2-sync", "download storage", None).await;
     Ok(Redirect::to("/admin/storage?msg=sync").into_response())
 }
 

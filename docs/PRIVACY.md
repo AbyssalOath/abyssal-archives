@@ -33,8 +33,8 @@ language. "The operator" is whoever runs this site.
   - `none`: no address at all;
   - `full`: the complete address.
 - Failed logins and rate-limit hits are logged with the same truncated
-  address. **Passwords, usernames typed at login, cookies, session tokens,
-  CSRF tokens and query strings are never logged.**
+  address (the audit log below names the account). **Passwords, usernames typed at login, cookies, session tokens,
+  CSRF tokens and query strings never appear in the server log.**
 - Logs go to the container's standard output (`docker compose logs app`).
   **Retention is up to the operator**: Docker's default `json-file` driver
   keeps logs until the container is removed. Set rotation in
@@ -59,11 +59,17 @@ language. "The operator" is whoever runs this site.
 - Members' upload limit / quota overrides and their requests for more (the
   values asked for, the reason they give, the admin's decision and note).
 - Deleting a member deletes their account, projects and files.
-- The **audit log** (Admin, Log) records deletions of projects, releases,
-  files and accounts, and publishing changes: when, which account (username),
-  what (e.g. `abyssal-sanctum/v0.1.0/sources/a.tar.gz`) and short details
-  (size, SHA-256). No IP addresses. It is kept until removed from the
-  database by hand.
+- The **audit log** (Admin, Log; administrators only) records sign-ins and
+  failed attempts, account and 2FA changes, changes to projects, releases and
+  files, settings, and downloads of files that are **not published**: when,
+  which account, from where, what, and whether it worked. **Public downloads
+  are never in it.**
+  - The address follows `LOG_IP_MODE`, so it is truncated by default.
+  - A username typed at sign-in is stored only if that account exists,
+    otherwise as "(unknown account)", because people sometimes type their
+    password there. Passwords and codes are never stored.
+  - Entries are deleted after `AUDIT_RETENTION_DAYS` (default 365, `0` = never),
+    also those of deleted accounts.
 - Sessions: only a SHA-256 hash of the session token is stored, with
   creation/last-activity times and expiry. Expired sessions are deleted.
 - The admin pages are never cached (`Cache-Control: no-store`).

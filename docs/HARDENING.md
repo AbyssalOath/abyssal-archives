@@ -83,7 +83,8 @@ guard:
   stored hash at the next login. Change the password at /admin/password
   (members: /my/password; ends all other sessions).
 - Login limits: per client IP and per username. After 5 failures each
-  further failure doubles a lockout from 30 s up to 15 min.
+  further failure doubles a lockout from 30 s up to 15 min. Second-factor
+  codes are counted separately, and only a complete sign-in clears that count.
 - **Two-factor authentication (opt-in)**: authenticator apps (TOTP) and
   passkeys, as a second step after the password. Set `TOTP_ENABLED=true` (install.sh already created
   `TOTP_ENCRYPTION_KEY`), `docker compose up -d app`, then /admin/2fa. Save
@@ -99,6 +100,11 @@ guard:
   with an authenticator or recovery code and add a new one. Passkeys need
   JavaScript: one script without network access, allowed by nonce on pages
   that show a prompt.
+- **Audit log** (/admin/log): who did what, from where, and whether it worked;
+  filter by account, action or failures. Addresses follow `LOG_IP_MODE`
+  (`full` helps when looking into an incident, but stores personal data).
+  Entries are kept for `AUDIT_RETENTION_DAYS` (365). They live in the database,
+  so whoever controls the server can change them.
 - **Requiring 2FA**: /admin/settings → Security, for administrators or
   everyone. Accounts without it, signed in or not, can only open their 2FA
   page until they set it up, and nobody can remove their only method. Set up

@@ -125,6 +125,7 @@ ensure_default ADMIN_HOST ""
 ensure_default HSTS_ENABLED false
 ensure_default HSTS_INCLUDE_SUBDOMAINS false
 ensure_default LOG_IP_MODE truncated
+ensure_default AUDIT_RETENTION_DAYS 365
 ensure_default IMPORT_CONCURRENCY 1
 ensure_default STORAGE_MIN_FREE_BYTES 1G
 ensure_default DOWNLOAD_MAX_PER_IP 4

@@ -56,6 +56,16 @@ impl QueuedBatch {
     pub fn is_empty(&self) -> bool {
         self.jobs.is_empty()
     }
+
+    /// For the audit log; the import's page has the result of every file.
+    pub fn summary(&self) -> String {
+        format!(
+            "import #{}: {} files to import or check, {} refused",
+            self.batch_id,
+            self.jobs.len(),
+            self.refused.len()
+        )
+    }
 }
 
 struct Job {

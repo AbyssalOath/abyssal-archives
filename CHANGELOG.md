@@ -13,9 +13,23 @@ Notable changes to this project, newest first.
   only.
 - "Require two-factor authentication" in the settings, for administrators or
   everyone. Accounts without it can only set it up. Users shows who has it.
+- The log (Admin, Log) now covers sign-ins and failed attempts, account and 2FA
+  changes, uploads, edits, imports, mirrors, settings, and downloads of
+  unpublished files, with the address (per `LOG_IP_MODE`) and the result. It can
+  be filtered. This adds a database migration.
+- `AUDIT_RETENTION_DAYS`: log entries are now deleted after 365 days. Before,
+  they were kept forever; set `0` to keep that.
 
 ### Security
 
+- Password guesses sent at the same moment no longer get past the lockout: each
+  one is counted before it is checked.
+- The sign-in lockout counts failures per account, however the name is spelled.
+  Before, `álice` reached the account `alice` with a count of its own.
+- Wrong second-factor codes now lead to a lockout even if the password is entered
+  again in between. Before, a right password cleared the count, so someone who
+  knew it could keep guessing authenticator codes. The same applies to removing
+  the authenticator app.
 - Updated `ammonia` (HTML sanitizer) for RUSTSEC-2026-0716. This site was not
   affected: it does not allow the tags involved.
 - Files a member uploads into a published release can no longer become public

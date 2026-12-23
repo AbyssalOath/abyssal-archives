@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use super::admin::{MemberCaps, audit, delete_objects, size_input};
 use super::auth::{Actor, AdminUser, hash_password, password_problem, valid_username};
+use crate::audit::note;
 use crate::config::parse_size;
 use crate::dates::DateText;
 use crate::db::models::{LimitRequest, ReviewItem, UserRow, account, review};
@@ -69,6 +70,15 @@ fn opt_size_text(v: Option<i64>) -> String {
     v.and_then(|v| u64::try_from(v).ok())
         .map(human_size)
         .unwrap_or_default()
+}
+
+/// Limits for the audit log; None = the site default (or not asked for).
+fn limits_text(upload: Option<i64>, quota: Option<i64>) -> String {
+    let show = |v| match opt_size_text(v) {
+        t if t.is_empty() => "default".to_string(),
+        t => t,
+    };
+    format!("upload limit {}, quota {}", show(upload), show(quota))
 }
 
 // ---- review queue ------------------------------------------------------------
@@ -389,7 +399,7 @@ async fn user_create(
     let hash = hash_password(&st, f.password).await?;
     match queries::create_member(&st.db, &username, &hash, account::ACTIVE, None).await {
         Ok(_) => {
-            tracing::info!("member account created by admin");
+            note(&st, &admin, "create-account", &username, None).await;
             Ok(users_redirect("created"))
         }
         Err(e) if is_unique_violation(&e) => {
@@ -430,6 +440,7 @@ async fn user_action(
         .filter(|u| u.role == "member")
         .ok_or(AppError::NotFound)?;
     let fail = |msg: &str| render_users(&st, &admin, None, Some(msg.to_string()), String::new());
+    let mut detail = None;
     match action.as_str() {
         "approve" => {
             if user.status != account::PENDING {
@@ -457,7 +468,8 @@ async fn user_action(
             let quota = optional_size(&f.storage_quota, "Storage quota");
             match (limit, quota) {
                 (Ok(limit), Ok(quota)) => {
-                    queries::set_member_limits(&st.db, id, limit, quota).await?
+                    queries::set_member_limits(&st.db, id, limit, quota).await?;
+                    detail = Some(limits_text(limit, quota));
                 }
                 (Err(e), _) | (_, Err(e)) => return fail(&e).await,
             }
@@ -485,7 +497,11 @@ async fn user_action(
         }
         _ => return Err(AppError::NotFound),
     }
-    tracing::info!(user_id = id, action = %action, "member account changed");
+    // Deleting has its own entry, written with what was deleted.
+    if action != "delete" {
+        let name = format!("account-{action}");
+        note(&st, &admin, &name, &user.username, detail.as_deref()).await;
+    }
     Ok(users_redirect(&action))
 }
 
@@ -509,11 +525,11 @@ async fn limit_decision(
     Form(f): Form<DecisionForm>,
 ) -> Result<Response, AppError> {
     admin.verify_csrf(&f.csrf)?;
-    queries::get_limit_request(&st.db, id)
+    let request = queries::get_limit_request(&st.db, id)
         .await?
         .ok_or(AppError::NotFound)?;
     let fail = |msg: String| render_users(&st, &admin, None, Some(msg), String::new());
-    let note = match clean_note(&f.note, MAX_ADMIN_NOTE) {
+    let note_text = match clean_note(&f.note, MAX_ADMIN_NOTE) {
         Ok(n) => n,
         Err(e) => return fail(e).await,
     };
@@ -533,10 +549,15 @@ async fn limit_decision(
     } else {
         (None, None)
     };
-    if !queries::decide_limit_request(&st.db, id, approve, granted, note.as_deref()).await? {
+    if !queries::decide_limit_request(&st.db, id, approve, granted, note_text.as_deref()).await? {
         return fail("That request was already decided.".into()).await;
     }
-    tracing::info!(request_id = id, approve, "limit request decided");
+    let (name, detail) = if approve {
+        ("limits-approve", Some(limits_text(granted.0, granted.1)))
+    } else {
+        ("limits-deny", note_text)
+    };
+    note(&st, &admin, name, &request.username, detail.as_deref()).await;
     Ok(users_redirect(if approve {
         "request-approve"
     } else {
@@ -668,6 +689,7 @@ async fn limit_request(
     }
     let (limit, quota) = (limit.unwrap_or(None), quota.unwrap_or(None));
     queries::create_limit_request(&st.db, actor.id, limit, quota, &reason).await?;
-    tracing::info!("limit increase requested");
+    let detail = limits_text(limit, quota);
+    note(&st, &actor, "limits-request", "", Some(&detail)).await;
     Ok(Redirect::to("/my/limits?msg=sent").into_response())
 }

@@ -1507,35 +1507,75 @@ pub async fn recover_interrupted_batches(db: &MySqlPool) -> Result<u64> {
 
 // ---- audit log ---------------------------------------------------------------------
 
-pub async fn audit(
-    db: &MySqlPool,
-    user: Option<(i64, &str)>,
-    action: &str,
-    target: &str,
-    detail: Option<&str>,
-) -> Result<()> {
-    let target: String = target.chars().take(700).collect();
-    let detail = detail.map(|d| d.chars().take(1000).collect::<String>());
+/// One entry for the audit log (see [`crate::audit`]).
+pub struct NewAudit<'a> {
+    pub user_id: Option<i64>,
+    pub username: &'a str,
+    pub source: Option<&'a str>,
+    pub action: &'a str,
+    pub target: &'a str,
+    pub detail: Option<&'a str>,
+    pub failed: bool,
+}
+
+pub async fn audit(db: &MySqlPool, e: &NewAudit<'_>) -> Result<()> {
+    let target: String = e.target.chars().take(700).collect();
+    let detail = e.detail.map(|d| d.chars().take(1000).collect::<String>());
     sqlx::query(
-        "INSERT INTO audit_log (user_id, username, action, target, detail) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO audit_log (user_id, username, source, action, target, detail, failed) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(user.map(|u| u.0))
-    .bind(user.map(|u| u.1).unwrap_or("system"))
-    .bind(action)
+    .bind(e.user_id)
+    .bind(e.username)
+    .bind(e.source)
+    .bind(e.action)
     .bind(target)
     .bind(detail)
+    .bind(e.failed)
     .execute(db)
     .await?;
     Ok(())
 }
 
-pub async fn recent_audit(db: &MySqlPool, limit: i64) -> Result<Vec<AuditEntry>> {
+/// Entries older than `before` (an id), newest first. Blank filters match
+/// everything.
+pub async fn audit_entries(
+    db: &MySqlPool,
+    user: &str,
+    action: &str,
+    failed_only: bool,
+    before: i64,
+    limit: i64,
+) -> Result<Vec<AuditEntry>> {
     sqlx::query_as(
-        "SELECT created_at, username, action, target, detail FROM audit_log ORDER BY id DESC LIMIT ?",
+        "SELECT id, created_at, username, action, target, detail, source, failed FROM audit_log \
+         WHERE id < ? AND (? = '' OR username = ?) AND (? = '' OR action = ?) \
+         AND (? = 0 OR failed = 1) ORDER BY id DESC LIMIT ?",
     )
+    .bind(before)
+    .bind(user)
+    .bind(user)
+    .bind(action)
+    .bind(action)
+    .bind(failed_only)
     .bind(limit)
     .fetch_all(db)
     .await
+}
+
+/// Every action that occurs in the log, for its filter.
+pub async fn audit_actions(db: &MySqlPool) -> Result<Vec<String>> {
+    sqlx::query_scalar("SELECT DISTINCT action FROM audit_log ORDER BY action")
+        .fetch_all(db)
+        .await
+}
+
+pub async fn delete_old_audit(db: &MySqlPool, days: u32) -> Result<u64> {
+    let res = sqlx::query("DELETE FROM audit_log WHERE created_at < NOW() - INTERVAL ? DAY")
+        .bind(days)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected())
 }
 
 // ---- R2 copies -------------------------------------------------------------------

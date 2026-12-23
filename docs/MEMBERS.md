@@ -58,7 +58,8 @@ The member area is `/my` (header: My projects, Limits, Account, 2FA):
 
 Members cannot import from the incoming folder, see storage paths, manage
 mirrors or signatures, recompute hashes, change settings, or open any
-`/admin` page (403).
+`/admin` page (403). Administrators see members' sign-ins and changes in
+the log ([PRIVACY](PRIVACY.md)).
 
 ## Review before publishing (on by default)
 

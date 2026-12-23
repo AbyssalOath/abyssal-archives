@@ -4,6 +4,8 @@
 //!   After [`FREE_FAILURES`] failures each further failure doubles a lockout
 //!   ([`BASE_LOCKOUT`] .. [`MAX_LOCKOUT`]). Per-username tracking stops a
 //!   distributed guesser; the cap keeps a deliberate lockout of the admin short.
+//!   Second-factor codes have their own counter of this kind, so that a right
+//!   password does not clear it.
 //! * [`SignupLimiter`]: account requests (/register) per client IP, with
 //!   the same backoff: a few are free, then each one doubles the wait.
 //! * [`RequestLimiter`]: a generous per-IP requests-per-minute budget for
@@ -42,13 +44,19 @@ impl<K: Hash + Eq + Clone> Backoff<K> {
 
     /// Remaining lockout for `key`, if any.
     fn locked_for(&self, key: &K, now: Instant) -> Option<Duration> {
-        let map = self.map.lock().unwrap();
+        Self::locked_in(&self.map.lock().unwrap(), key, now)
+    }
+
+    fn locked_in(map: &HashMap<K, Failures>, key: &K, now: Instant) -> Option<Duration> {
         let until = map.get(key)?.locked_until?;
         (until > now).then(|| until - now)
     }
 
     fn fail(&self, key: &K, now: Instant) {
-        let mut map = self.map.lock().unwrap();
+        Self::fail_in(&mut self.map.lock().unwrap(), key, now);
+    }
+
+    fn fail_in(map: &mut HashMap<K, Failures>, key: &K, now: Instant) {
         if map.len() > MAX_ENTRIES {
             map.retain(|_, f| now.duration_since(f.last) < FORGET_AFTER);
         }
@@ -90,13 +98,17 @@ impl Default for LoginLimiter {
 }
 
 impl LoginLimiter {
-    /// Ok, or how long the caller must wait before trying again.
+    /// Ok, or how long the caller must wait. Only looks: before checking a
+    /// password or code, use [`attempt`](Self::attempt).
     pub fn check(&self, ip: IpAddr, username: &str) -> Result<(), Duration> {
         self.check_at(ip, username, Instant::now())
     }
 
-    pub fn record_failure(&self, ip: IpAddr, username: &str) {
-        self.fail_at(ip, username, Instant::now());
+    /// Like [`check`](Self::check), but also counts the attempt as failed
+    /// right away, in one step: many at the same moment cannot all pass
+    /// before the first is counted. Call [`reset`](Self::reset) if it succeeds.
+    pub fn attempt(&self, ip: IpAddr, username: &str) -> Result<(), Duration> {
+        self.attempt_at(ip, username, Instant::now())
     }
 
     pub fn reset(&self, ip: IpAddr, username: &str) {
@@ -116,6 +128,21 @@ impl LoginLimiter {
         wait.map_or(Ok(()), Err)
     }
 
+    fn attempt_at(&self, ip: IpAddr, username: &str, now: Instant) -> Result<(), Duration> {
+        let user = username.trim().to_lowercase();
+        // Nothing else holds both locks, so the order cannot deadlock.
+        let mut ips = self.by_ip.map.lock().unwrap();
+        let mut users = self.by_user.map.lock().unwrap();
+        let wait = Backoff::locked_in(&ips, &ip, now).max(Backoff::locked_in(&users, &user, now));
+        if let Some(wait) = wait {
+            return Err(wait);
+        }
+        Backoff::fail_in(&mut ips, &ip, now);
+        Backoff::fail_in(&mut users, &user, now);
+        Ok(())
+    }
+
+    #[cfg(test)]
     fn fail_at(&self, ip: IpAddr, username: &str, now: Instant) {
         self.by_ip.fail(&ip, now);
         self.by_user.fail(&username.trim().to_lowercase(), now);
@@ -220,6 +247,22 @@ mod tests {
             Err(MAX_LOCKOUT),
             "capped"
         );
+    }
+
+    #[test]
+    fn attempts_count_before_their_result() {
+        let l = LoginLimiter::default();
+        let t0 = Instant::now();
+        for _ in 0..FREE_FAILURES {
+            assert!(l.attempt_at(ip("10.0.0.1"), "a", t0).is_ok());
+        }
+        assert_eq!(l.attempt_at(ip("10.0.0.2"), "A", t0), Err(BASE_LOCKOUT));
+        assert_eq!(l.attempt_at(ip("10.0.0.1"), "b", t0), Err(BASE_LOCKOUT));
+        // Refused attempts do not lengthen the lockout.
+        let t1 = t0 + BASE_LOCKOUT;
+        assert!(l.attempt_at(ip("10.0.0.2"), "a", t1).is_ok());
+        l.reset(ip("10.0.0.2"), "a");
+        assert!(l.attempt_at(ip("10.0.0.3"), "a", t1).is_ok());
     }
 
     #[test]

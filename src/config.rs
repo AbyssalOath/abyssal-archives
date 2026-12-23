@@ -89,6 +89,8 @@ pub struct Security {
     pub hsts_enabled: bool,
     pub hsts_include_subdomains: bool,
     pub log_ip_mode: crate::net::LogIpMode,
+    /// Days to keep audit log entries; 0 = forever.
+    pub audit_retention_days: u32,
     pub request_timeout: std::time::Duration,
     pub max_connections: usize,
     pub max_connections_per_ip: usize,
@@ -114,6 +116,7 @@ impl fmt::Debug for Security {
             .field("setup_enabled", &self.setup_enabled)
             .field("hsts_enabled", &self.hsts_enabled)
             .field("log_ip_mode", &self.log_ip_mode)
+            .field("audit_retention_days", &self.audit_retention_days)
             .finish_non_exhaustive()
     }
 }
@@ -454,6 +457,7 @@ fn parse_security(get: &impl Fn(&str) -> Option<String>, errors: &mut Vec<String
         hsts_enabled: parse_bool_var(get, "HSTS_ENABLED", false, errors),
         hsts_include_subdomains: parse_bool_var(get, "HSTS_INCLUDE_SUBDOMAINS", false, errors),
         log_ip_mode,
+        audit_retention_days: parse_num_var(get, "AUDIT_RETENTION_DAYS", 365u32, 0, errors),
         request_timeout: Duration::from_secs(parse_num_var(
             get,
             "REQUEST_TIMEOUT_SECS",
@@ -613,6 +617,7 @@ mod tests {
         assert!(!sec.totp_enabled && !sec.hsts_enabled && sec.setup_enabled);
         assert!(sec.admin_allowed_cidrs.is_empty() && sec.admin_host.is_none());
         assert_eq!(sec.log_ip_mode, crate::net::LogIpMode::Truncated);
+        assert_eq!(sec.audit_retention_days, 365);
         assert_eq!(sec.import_concurrency, 1);
     }
 

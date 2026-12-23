@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod audit;
 pub mod checksums;
 pub mod config;
 pub mod dates;

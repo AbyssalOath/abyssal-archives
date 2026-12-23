@@ -29,12 +29,14 @@ use axum::routing::{get, post};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::Deserialize;
 
+use crate::audit;
 use crate::db::models::{SessionUser, account};
 use crate::db::queries::{self, is_unique_violation};
 use crate::error::AppError;
 use crate::guard;
 use crate::net::{ClientInfo, client_info, log_ip, peer_ip};
 use crate::passkeys::{self, Pending};
+use crate::ratelimit::LoginLimiter;
 use crate::state::AppState;
 use crate::totp;
 use crate::util::{ct_eq, random_token, sha256_hex};
@@ -171,6 +173,8 @@ pub struct Actor {
     pub csrf: String,
     pub is_admin: bool,
     pub session_hash: String,
+    /// Client address for the audit log (per LOG_IP_MODE).
+    pub source: Option<String>,
 }
 
 impl Actor {
@@ -206,8 +210,8 @@ impl FromRequestParts<AppState> for Actor {
         };
         let is_admin = u.role == "admin";
         let path = parts.uri.path();
+        let client = client_info(peer_ip(parts), &parts.headers, &st.config.security.proxy);
         if is_admin {
-            let client = client_info(peer_ip(parts), &parts.headers, &st.config.security.proxy);
             if !guard::admin_access_allowed(st, client.ip, &parts.headers) {
                 return Err(AppError::NotFound.into_response());
             }
@@ -238,6 +242,7 @@ impl FromRequestParts<AppState> for Actor {
             csrf: u.csrf_token,
             is_admin,
             session_hash: hash,
+            source: audit::source(st, &client),
         })
     }
 }
@@ -352,7 +357,7 @@ pub fn password_problem(new: &str, confirm: &str) -> Option<String> {
 }
 
 /// Rate-limited password check for an already identified user (password
-/// change, 2FA changes). Records failures like a failed login.
+/// change, 2FA changes). Failures count like failed logins.
 pub async fn check_current_password(
     st: &AppState,
     client: &ClientInfo,
@@ -360,7 +365,8 @@ pub async fn check_current_password(
     username: &str,
     password: &str,
 ) -> Result<bool, AppError> {
-    if let Err(wait) = st.login_limiter.check(client.ip, username) {
+    // Counted before the slow check, or simultaneous guesses all pass.
+    if let Err(wait) = st.login_limiter.attempt(client.ip, username) {
         return Err(AppError::TooManyRequests(format!(
             "Too many failed attempts. Try again in {} seconds.",
             wait.as_secs().max(1)
@@ -371,10 +377,41 @@ pub async fn check_current_password(
     if ok {
         st.login_limiter.reset(client.ip, username);
     } else {
-        st.login_limiter.record_failure(client.ip, username);
         tracing::info!(client = %log_ip(client.ip, st.config.security.log_ip_mode), "wrong current password");
+        let detail = lockout_note(
+            &st.login_limiter,
+            client,
+            username,
+            "wrong current password",
+        );
+        audit::sign_in(
+            st,
+            client,
+            Some((user_id, username)),
+            "password-check",
+            Some(&detail),
+            true,
+        )
+        .await;
     }
     Ok(ok)
+}
+
+/// `what`, plus the lockout if the failure just recorded started one.
+/// Attempts during a lockout are not in the audit log.
+pub fn lockout_note(
+    limiter: &LoginLimiter,
+    client: &ClientInfo,
+    username: &str,
+    what: &str,
+) -> String {
+    match limiter.check(client.ip, username) {
+        Ok(()) => what.to_string(),
+        Err(wait) => format!(
+            "{what}; further attempts blocked for {} seconds",
+            wait.as_secs().max(1)
+        ),
+    }
 }
 
 // ---- pre-login CSRF (double-submit cookie) --------------------------------------
@@ -452,6 +489,7 @@ struct SetupForm {
 
 async fn setup_submit(
     State(st): State<AppState>,
+    client: ClientInfo,
     jar: CookieJar,
     Form(f): Form<SetupForm>,
 ) -> Result<Response, AppError> {
@@ -479,6 +517,16 @@ async fn setup_submit(
         return Err(AppError::NotFound); // lost a race with another setup
     };
     tracing::info!("administrator account created");
+    let user = Some((user_id, username.as_str()));
+    audit::sign_in(
+        &st,
+        &client,
+        user,
+        "setup",
+        Some("administrator created"),
+        false,
+    )
+    .await;
     let jar = start_session(&st, jar, user_id, false).await?;
     Ok((jar, Redirect::to("/admin")).into_response())
 }
@@ -535,7 +583,21 @@ async fn login_submit(
     };
     let who = log_ip(client.ip, st.config.security.log_ip_mode);
 
-    if let Err(wait) = st.login_limiter.check(client.ip, &username) {
+    // The database ignores accents ("álice" = "alice"). Names no account can
+    // have match nothing, so one account has one spelling, and a lockout does
+    // not reveal whether it exists.
+    let user = if valid_username(&username) {
+        queries::find_user(&st.db, &username).await?
+    } else {
+        None
+    };
+    // Failures count for the account found, not for what was typed.
+    let counted = user
+        .as_ref()
+        .map_or_else(|| username.clone(), |u| u.username.clone());
+    // Counted before the slow password check, or guesses sent at the same
+    // moment would all pass before the first failure is known.
+    if let Err(wait) = st.login_limiter.attempt(client.ip, &counted) {
         tracing::warn!(client = %who, "login rate limit hit");
         return fail(
             StatusCode::TOO_MANY_REQUESTS,
@@ -545,7 +607,6 @@ async fn login_submit(
             ),
         );
     }
-    let user = queries::find_user(&st.db, &username).await?;
     let (ok, upgrade) = verify_password(
         &st,
         f.password.clone(),
@@ -562,7 +623,10 @@ async fn login_submit(
     match user {
         Some(u) if ok && !admin_refused && u.status != account::ACTIVE => {
             // Only someone with the right password learns the account state.
-            st.login_limiter.reset(client.ip, &username);
+            st.login_limiter.reset(client.ip, &counted);
+            let detail = format!("right password, but the account is {}", u.status);
+            let who = Some((u.id, u.username.as_str()));
+            audit::sign_in(&st, &client, who, "sign-in", Some(&detail), true).await;
             let msg = if u.status == account::PENDING {
                 "Your account is awaiting approval by an administrator. Please try again later."
             } else {
@@ -571,7 +635,7 @@ async fn login_submit(
             fail(StatusCode::FORBIDDEN, msg.into())
         }
         Some(u) if ok && !admin_refused => {
-            st.login_limiter.reset(client.ip, &username);
+            st.login_limiter.reset(client.ip, &counted);
             if upgrade {
                 match hash_password(&st, f.password.clone()).await {
                     Ok(h) => queries::update_password(&st.db, u.id, &h).await?,
@@ -581,6 +645,13 @@ async fn login_submit(
             let second_factor = st.config.security.totp_enabled && u.has_2fa != 0;
             tracing::info!(client = %who, second_factor, "password accepted");
             let jar = start_session(&st, jar, u.id, second_factor).await?;
+            let (action, detail) = if second_factor {
+                ("password-accepted", "waiting for the second factor")
+            } else {
+                ("sign-in", "password")
+            };
+            let who = Some((u.id, u.username.as_str()));
+            audit::sign_in(&st, &client, who, action, Some(detail), false).await;
             let next = if second_factor {
                 "/login/2fa"
             } else {
@@ -590,9 +661,17 @@ async fn login_submit(
         }
         _ => {
             // Same message and similar timing for unknown users and wrong
-            // passwords; neither the username nor the password is logged.
-            st.login_limiter.record_failure(client.ip, &username);
+            // passwords. What was typed is never logged; the audit log names
+            // the account only if it exists.
             tracing::info!(client = %who, "failed login");
+            let what = match &user {
+                None => "no such account",
+                Some(_) if ok => "right password, but administrators may not sign in from here",
+                Some(_) => "wrong password",
+            };
+            let detail = lockout_note(&st.login_limiter, &client, &counted, what);
+            let account = user.as_ref().map(|u| (u.id, u.username.as_str()));
+            audit::sign_in(&st, &client, account, "sign-in", Some(&detail), true).await;
             fail(
                 StatusCode::UNAUTHORIZED,
                 "Invalid username or password.".into(),
@@ -748,7 +827,9 @@ async fn check_second_factor(
         ));
     }
     let who = log_ip(client.ip, st.config.security.log_ip_mode);
-    if let Err(wait) = st.login_limiter.check(client.ip, &u.username) {
+    // Not the password's counter: a right password clears that one, so
+    // someone who knows it could guess codes forever.
+    if let Err(wait) = st.second_factor_limiter.attempt(client.ip, &u.username) {
         let msg = format!(
             "Too many failed attempts. Try again in {} seconds.",
             wait.as_secs().max(1)
@@ -759,7 +840,7 @@ async fn check_second_factor(
     let (ok, method, failed) = match &factor {
         Factor::Code(code) => (
             second_factor_ok(st, u.user_id, code).await?,
-            "code",
+            code_kind(code),
             "Invalid code.",
         ),
         Factor::Passkey(answer) => (
@@ -768,15 +849,20 @@ async fn check_second_factor(
             "That passkey was not accepted. Please try again.",
         ),
     };
+    let account = Some((u.user_id, u.username.as_str()));
     if ok {
-        st.login_limiter.reset(client.ip, &u.username);
+        st.second_factor_limiter.reset(client.ip, &u.username);
         queries::delete_session(&st.db, &hash).await?;
         let jar = start_session(st, jar, u.user_id, false).await?;
         tracing::info!(client = %who, method, "second factor accepted");
+        let detail = format!("password and {method}");
+        audit::sign_in(st, client, account, "sign-in", Some(&detail), false).await;
         return Ok((jar, Redirect::to(home_for(&u.role))).into_response());
     }
-    st.login_limiter.record_failure(client.ip, &u.username);
     tracing::info!(client = %who, method, "failed second factor");
+    let what = format!("right password, wrong {method}");
+    let detail = lockout_note(&st.second_factor_limiter, client, &u.username, &what);
+    audit::sign_in(st, client, account, "second-factor", Some(&detail), true).await;
     let error = Some((StatusCode::UNAUTHORIZED, failed.to_string()));
     second_factor_page(st, headers, &hash, &u, error).await
 }
@@ -805,6 +891,15 @@ async fn passkey_ok(
             tracing::info!(reason = %e, "passkey refused");
             Ok(false)
         }
+    }
+}
+
+/// Which kind of code [`second_factor_ok`] takes this for.
+fn code_kind(code: &str) -> &'static str {
+    if code.chars().filter(|c| !c.is_whitespace()).count() == totp::DIGITS as usize {
+        "authenticator code"
+    } else {
+        "recovery code"
     }
 }
 
@@ -850,6 +945,7 @@ async fn logout(
 ) -> Result<Response, AppError> {
     user.verify_csrf(&f.csrf)?;
     queries::delete_session(&st.db, &user.session_hash).await?;
+    audit::note(&st, &user, "sign-out", "", None).await;
     let jar = jar.remove(removal(session_cookie_name(&st)));
     Ok((jar, Redirect::to("/")).into_response())
 }
@@ -951,8 +1047,10 @@ async fn register_submit(
     let hash = hash_password(&st, f.password).await?;
     let note = (!note.is_empty()).then_some(note.as_str());
     match queries::create_member(&st.db, &username, &hash, account::PENDING, note).await {
-        Ok(_) => {
+        Ok(id) => {
             tracing::info!(client = %log_ip(client.ip, st.config.security.log_ip_mode), "account requested");
+            let who = Some((id, username.as_str()));
+            audit::sign_in(&st, &client, who, "account-request", None, false).await;
             page.done = true;
             render(&page)
         }
