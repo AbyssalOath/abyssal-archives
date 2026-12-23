@@ -514,7 +514,8 @@ def install(site):
     with open(os.path.join(SITE, "Dockerfile"), "w") as f:
         f.write(f"FROM {REGISTRY}:0.1.1\nLABEL v=built\n")
     run(*git, "commit", "-q", "-a", "-m", "local work")
-    out = run("./install.sh", stdin="y\nn\n")
+    # Docker's own builder, as on a server: CI's runs in a container, which cannot reach a registry on 127.0.0.1.
+    out = run("./install.sh", stdin="y\nn\n", BUILDX_BUILDER="default")
     check("not exactly a released version" in out and run(*label).strip() == "built", "other files are built, not replaced")
     env_text = open(site.env_file).read()
     check("UPDATE_CHECK_HOURLY=true" in env_text and "UPDATER_SERVICE=false" in env_text, "answers are kept")
