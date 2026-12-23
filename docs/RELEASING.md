@@ -11,8 +11,12 @@
   both checksum files. There is no signing key to keep: GitHub confirms that this
   workflow made them.
 
-Before anything is published, all of CI runs, and each image is started and
+Before anything is published, all of CI and the dependency audit run, and each image is started and
 scanned for known vulnerabilities. The tested files are the ones published.
+
+Between releases, `docker-publish.yml` puts the newest code on `main` at
+`ghcr.io/abyssaloath/abyssal-archives:main` (amd64 only), for testing. It is signed too,
+but not as a release, so no site ever updates to it.
 
 ## Rehearsal
 
@@ -33,9 +37,10 @@ Good to know:
 
 - **The repository must be public.** Each signature puts the repository and workflow
   name in a public log, permanently, so the workflow refuses while it is private.
-- **The first time only,** the workflow stops at "Can everyone download it?", because
-  GitHub creates new images as private. Change that under **Packages,
-  abyssal-archives, Package settings, Change visibility**, then re-run the job.
+- **The first time only:** GitHub creates new images as private. After the first push to
+  `main` has published one, make it public under **Packages, abyssal-archives, Package
+  settings, Change visibility**. Otherwise the release stops at "Can everyone download
+  it?"; change it then, and re-run the job.
 - Sites update to it from then on ([UPDATING.md](UPDATING.md)). An update has nobody to
   ask, so a new setting needs a default: `ensure_default` in `install.sh`, and in
   `docker-compose.yml` `${NAME:-default}`, not `${NAME:?}`.

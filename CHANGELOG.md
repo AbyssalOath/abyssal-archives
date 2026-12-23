@@ -72,8 +72,10 @@ Notable changes to this project, newest first.
 - Replaced the unmaintained `chrono` library with `time`. Dates look and are
   entered the same. A file in the incoming folder with an impossible
   modification date shows "unknown".
-- CI also runs every Monday, so new security advisories are noticed without a
-  push.
+- Dependencies and the image are also checked every Monday, so new security
+  advisories are noticed without a push.
+- A shorter README. Its details are now in `docs/INSTALL.md`, `docs/CONFIGURATION.md`
+  and `docs/ARCHITECTURE.md`.
 - `/p/<project>/latest/download` serves the newest recommended file, even if a
   newer release has none yet. Before, it answered 404 in that case. The
   release's Files page says when this applies.

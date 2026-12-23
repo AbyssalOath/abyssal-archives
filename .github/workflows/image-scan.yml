@@ -1,0 +1,26 @@
+# CI scans the image on every change. This finds vulnerabilities that became
+# known since. Not part of audit.yml, which releases wait for: they scan their own.
+name: Image scan
+
+on:
+  schedule:
+    - cron: "41 6 * * 1" # Mondays, UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t filehost:scan .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: filehost:scan
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table

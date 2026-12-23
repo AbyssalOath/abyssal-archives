@@ -123,3 +123,22 @@ cat SHA256SUMS.asc                                # paste on the release's Files
 The site only serves the signature while it matches the release's current
 SHA256SUMS: adding, removing or recomputing a file makes it stale (shown on
 the admin Files page) until you re-sign.
+
+## For the operator: where the checksums come from
+
+Every file gets SHA-256 and SHA-512 in one pass when it is imported or uploaded, and is
+stored byte for byte ([SANITIZE.md](SANITIZE.md)). The lists are made from the database
+on each request:
+
+| URL | Content |
+|---|---|
+| `/p/<slug>/<version>/SHA256SUMS` | `<sha256>  <path>` for every ready file of the release, e.g. `sources/a.tar.gz` |
+| `/p/<slug>/<version>/SHA512SUMS` | same with SHA-512 (files without one are left out) |
+| `/p/<slug>/<version>/files.json` | path, size, SHA-256, SHA-512 and URL of every file |
+| `/download/<id>/sha256`, `/download/<id>/sha512` | the single line for one file |
+
+Files from before SHA-512 was added show "n/a"; **Recompute hashes** on the
+admin Files page backfills it. Recomputing re-reads the stored file in the
+background. If the size or the SHA-256 no longer matches what was recorded,
+the file is marked **failed** instead (that means the stored copy changed, so
+re-import it).

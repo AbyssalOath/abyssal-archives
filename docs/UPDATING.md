@@ -95,6 +95,13 @@ secret of the site.
 **A snapshot is not a backup.** It is on the same disk as the site. Keep backups
 elsewhere too: [BACKUP.md](BACKUP.md).
 
+## With git
+
+For example to run unreleased code: make a backup (`scripts/backup.sh`) and a snapshot
+(`scripts/rollback.sh snapshot`), then `git pull` and `./install.sh`. It asks only about
+settings that are new. Database changes run at startup; only the snapshot can take them
+back.
+
 ## Prebuilt image or your own build
 
 `install.sh` asks a new install how to get the program: the signed prebuilt image, or

@@ -24,8 +24,7 @@ rather than opening a public pull request.
 ## Supported versions
 
 Only the latest release (the default branch) receives security fixes.
-Upgrade by pulling the latest version and re-running `./install.sh` (see the
-README, "Upgrading").
+See [docs/UPDATING.md](docs/UPDATING.md).
 
 ## Scope
 

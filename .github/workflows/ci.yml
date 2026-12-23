@@ -1,27 +1,29 @@
+# Everything a change has to pass. release.yml runs it too, before publishing.
 name: CI
 
 on:
   push:
-    branches: ["**"] # not tags: release.yml runs these jobs itself
+    branches: [main]
   pull_request:
-  workflow_call: # release.yml
-  # New advisories appear without any change here; find them without a push.
-  schedule:
-    - cron: "23 6 * * 1" # Mondays, UTC
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+# New commits replace a run that is still going.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # No live database is needed to build: all queries are runtime-checked.
-  SQLX_OFFLINE: "true"
 
 jobs:
   fmt:
+    name: cargo fmt
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -31,9 +33,8 @@ jobs:
       - run: cargo fmt --all --check
 
   clippy:
+    name: cargo clippy
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -43,39 +44,14 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
 
-  test:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    services:
-      mariadb:
-        image: mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
-        env:
-          MARIADB_ROOT_PASSWORD: ci-root-password
-          MARIADB_DATABASE: filehost_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      TEST_DATABASE_URL: mysql://root:ci-root-password@127.0.0.1:3306/filehost_test
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --locked --all-targets
+  integration:
+    uses: ./.github/workflows/integration.yml
 
   # Real headless Chromium against a fresh instance: catches what only a
   # browser does (e.g. the Origin it sends on form posts).
   browser:
+    name: browser tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     services:
       mariadb:
         image: mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
@@ -115,17 +91,17 @@ jobs:
       - if: failure()
         run: cat /tmp/site/app.log
 
-  build:
+  lint:
+    name: scripts, workflows, no JavaScript
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo build --locked --release
+      # shellcheck is preinstalled on GitHub's Ubuntu runners. -x follows the
+      # `source scripts/lib/...` lines (paths are relative to the repo root).
+      - run: shellcheck --version && shellcheck -x install.sh scripts/*.sh scripts/lib/*.sh
+      # The release workflow runs rarely, so find mistakes in it here.
+      - name: Check the workflows (actionlint, pinned image)
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
       # The one exception: static/passkeys.js, loaded by nonce from base.html.
       - name: No JavaScript except the passkey script
         run: |
@@ -137,45 +113,9 @@ jobs:
             echo "JavaScript file found"; exit 1
           fi
 
-  shellcheck:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # shellcheck is preinstalled on GitHub's Ubuntu runners. -x follows the
-      # `source scripts/lib/...` lines (paths are relative to the repo root).
-      - run: shellcheck --version && shellcheck -x install.sh scripts/*.sh scripts/lib/*.sh
-      # The release workflow runs rarely, so find mistakes in it here.
-      - name: Check the workflows (actionlint, pinned image)
-        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
-
-  audit:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
-        with:
-          tool: cargo-audit
-      - run: cargo audit
-
-  deny:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Advisories, licenses, bans and sources (deny.toml).
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check
-
   gitleaks:
+    name: secret scan
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,25 +126,10 @@ jobs:
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
             git /repo --redact --exit-code 1
 
-  sbom:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
-        with:
-          tool: cargo-cyclonedx
-      - run: cargo cyclonedx --format json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sbom-cyclonedx
-          path: "*.cdx.json"
-
   docker:
+    name: docker build, backup and update tests
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

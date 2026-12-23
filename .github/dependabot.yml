@@ -1,7 +1,8 @@
-# Weekly dependency updates. Docker digests (Dockerfile, docker-compose.yml)
-# and the SHA-pinned GitHub Actions are updated as pull requests too.
-# Review database PRs carefully: CI tests against the MariaDB version pinned
-# in .github/workflows/ci.yml, so keep that in step with docker-compose.yml.
+# Weekly dependency updates, one pull request per kind. Docker digests
+# (Dockerfile, docker-compose.yml) and the SHA-pinned GitHub Actions are updated
+# as pull requests too. Review database PRs carefully: CI tests against the
+# MariaDB version pinned in .github/workflows/ci.yml and integration.yml, so keep
+# those in step with docker-compose.yml.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -17,6 +18,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
 
   - package-ecosystem: docker-compose
     directory: /
@@ -30,8 +34,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+    groups:
+      service-images:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

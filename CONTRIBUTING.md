@@ -9,13 +9,32 @@ and focused.
 cargo fmt --all
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test
-# with a throwaway MariaDB (the test wipes it):
+# with a throwaway MariaDB (the tests wipe it; without this they skip themselves):
 TEST_DATABASE_URL=mysql://root:<pw>@127.0.0.1:<port>/filehost_test cargo test
 ```
 
-CI runs the same checks plus a real-browser flow (headless Chromium),
-shellcheck, `cargo audit`, `cargo deny`, gitleaks, an SBOM and a Docker build
-with a Trivy scan.
+More tests, for the parts they cover:
+
+```bash
+python3 tests/backup_restore.py    # backup.sh and restore.sh on a throwaway site (Docker)
+python3 tests/update_undo.py       # updates, undone, and killed at every step (Docker)
+python3 tests/browser/flow.py http://localhost:8080   # real browser (Playwright), FRESH site only
+cargo test -- --ignored            # network: mirror Verify, and R2 against a local S3 server (src/r2.rs)
+```
+
+CI runs all of these except the last, plus shellcheck, actionlint, gitleaks and a Trivy
+scan of the image. `cargo audit` and `cargo deny` run when dependencies change, and weekly.
+
+## Running it without Docker
+
+```bash
+docker compose up -d mariadb       # with DB_PUBLISH=true: database on 127.0.0.1:$DB_PORT
+STORAGE_PATH=./data/dev-storage INCOMING_PATH=./data/dev-incoming cargo run
+# LISTEN_ADDR=127.0.0.1:8090 cargo run   # if 8080 is taken
+```
+
+Building never needs a database, and migrations run at startup. How the code is
+organized: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Ground rules
 

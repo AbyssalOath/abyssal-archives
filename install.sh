@@ -418,7 +418,7 @@ ${access_host} {
                         echo "WARNING: browsers will NOT trust this certificate until you import Caddy's"
                         echo "root CA. After the containers are up, export it with:"
                         echo "  docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt > caddy-root.crt"
-                        echo "and import caddy-root.crt as a trusted root on each client (see README)."
+                        echo "and import caddy-root.crt as a trusted root on each client (see docs/INSTALL.md)."
                         public_base_url="https://${access_host}"
                 fi
                 caddyfile_written=1
@@ -467,7 +467,7 @@ else
         done
         env_set DOWNLOAD_BASE_URL "$download_base_url"
         if [ -n "$download_base_url" ]; then
-                echo "Point that hostname at this same app (see README: 'A separate download hostname')."
+                echo "Point that hostname at this same app (see docs/INSTALL.md: 'A separate download hostname')."
         fi
 fi
 

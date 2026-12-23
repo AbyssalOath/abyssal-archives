@@ -58,7 +58,7 @@ tested) or **NOTE**. Every fix has tests (unit tests, `tests/security.rs`,
 | 45 | Install | `install.sh` | Low | FIXED | `.env` forced to 600 with a warning; warning for world-writable data dirs |
 | 46 | Seeder | `install.sh` | Medium | FIXED | Option 3 now fails closed like enable-seeder.sh (stop, remove, drop profile) |
 | 47 | Supply chain | `src/lib.rs`, `src/main.rs` | Low | FIXED | `#![forbid(unsafe_code)]`; umask/statvfs/O_NOFOLLOW via rustix's safe API |
-| 48 | Supply chain | `.github/` | Medium | FIXED | cargo-deny (advisories, licenses, bans, sources) + cargo-audit, gitleaks over full history, Trivy (HIGH/CRITICAL, fixable), CycloneDX SBOM artifact, per-job read-only permissions, SHA-pinned actions, Dependabot; CI also runs weekly, so new advisories show up without a push |
+| 48 | Supply chain | `.github/` | Medium | FIXED | cargo-deny (advisories, licenses, bans, sources) + cargo-audit, gitleaks over full history, Trivy (HIGH/CRITICAL, fixable), CycloneDX SBOM with each release, read-only permissions, SHA-pinned actions, Dependabot; the audits and an image scan also run weekly, so new advisories show up without a push |
 | 49 | Supply chain | `SECURITY.md` | Low | FIXED | Private disclosure via GitHub Security Advisories |
 | 50 | Authenticity | `src/routes/public.rs`, `src/routes/admin.rs` | Low | FIXED | Admin-made detached signature served as SHA256SUMS.asc only while it matches the current SUMS; /gpg.pub; no private key on the server |
 | 51 | Backups | `scripts/backup.sh` | Low | FIXED | Owner-only dump + config archive, optional age/gpg, never inside storage/incoming/data; docs/BACKUP.md |

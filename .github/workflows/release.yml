@@ -56,6 +56,12 @@ jobs:
     permissions:
       contents: read
 
+  audit:
+    needs: check
+    uses: ./.github/workflows/audit.yml
+    permissions:
+      contents: read
+
   image:
     needs: check
     name: image (${{ matrix.arch }})
@@ -105,7 +111,7 @@ jobs:
           retention-days: 3
 
   files:
-    needs: [check, ci, image]
+    needs: [check, ci, audit, image]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -118,12 +124,12 @@ jobs:
           pattern: image-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
-          name: sbom-cyclonedx # made by ci.yml
-          path: sbom
+          tool: cargo-cyclonedx
       - run: |
-          cp sbom/filehost.cdx.json "dist/abyssal-archives-${VERSION}-sbom.cdx.json"
+          cargo cyclonedx --format json # the list of dependencies (SBOM)
+          mv filehost.cdx.json "dist/abyssal-archives-${VERSION}-sbom.cdx.json"
           scripts/release.sh files "$VERSION" dist
           scripts/release.sh notes "$VERSION" | tee "$GITHUB_STEP_SUMMARY" > release-notes.md
           cat dist/SHA256SUMS.txt

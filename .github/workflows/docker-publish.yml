@@ -1,0 +1,72 @@
+# The newest code on main as an image, for testing: ghcr.io/<repo>:main.
+# Releases (:0.1.0, :latest) come only from release.yml, and sites update only to
+# those: this image is signed under another name, which they do not accept.
+name: Docker publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancelled halfway through a push.
+concurrency:
+  group: docker-publish
+
+jobs:
+  test:
+    # Signing puts the repository's name in a public log for good.
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/integration.yml
+
+  publish:
+    name: build, test and push
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write # the image
+      id-token: write # proves to Cosign that this workflow is signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: filehost:main
+          cache-from: type=gha
+      - name: Does it start and answer?
+        run: scripts/release.sh smoke filehost:main
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push it (built from the layers above)
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:main
+          labels: |
+            org.opencontainers.image.title=Abyssal Archives
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=main
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+          # Attached to the image: what is in it, and how it was built.
+          sbom: true
+          provenance: mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      # By digest, so the signature is for exactly what was just pushed.
+      - env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
