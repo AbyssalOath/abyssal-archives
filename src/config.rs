@@ -59,6 +59,14 @@ pub struct Config {
     pub torrent_dht_enabled: bool,
     pub mirror_discovery_enabled: bool,
     pub federation_enabled: bool,
+    /// Ask GitHub for a new version every hour (env seed, like the above).
+    pub update_check_hourly: bool,
+    /// owner/name of the repository releases come from.
+    pub update_repo: String,
+    /// GitHub's API; UPDATE_API_OVERRIDE is for tests.
+    pub update_api: String,
+    /// Folder shared with scripts/updater.sh on the host.
+    pub updates_path: Option<PathBuf>,
     /// qBittorrent Web API for the future seeder integration (src/seeder.rs).
     pub qbt_url: Option<String>,
     pub qbt_username: String,
@@ -292,6 +300,23 @@ impl Config {
         let mirror_discovery_enabled =
             parse_bool_var(&get, "MIRROR_DISCOVERY_ENABLED", false, &mut errors);
         let federation_enabled = parse_bool_var(&get, "FEDERATION_ENABLED", false, &mut errors);
+        let update_check_hourly = parse_bool_var(&get, "UPDATE_CHECK_HOURLY", false, &mut errors);
+        let update_repo =
+            get("UPDATE_REPO").unwrap_or_else(|| "AbyssalOath/abyssal-archives".into());
+        let name_ok = |p: &str| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        };
+        if !update_repo
+            .split_once('/')
+            .is_some_and(|(owner, name)| name_ok(owner) && name_ok(name))
+        {
+            errors.push("UPDATE_REPO must look like owner/name".into());
+        }
+        let update_api =
+            get("UPDATE_API_OVERRIDE").unwrap_or_else(|| "https://api.github.com".into());
+        let updates_path = get("UPDATES_PATH").map(PathBuf::from);
         let qbt_url = get("QBT_URL").map(|u| u.trim_end_matches('/').to_string());
         if let Some(u) = &qbt_url
             && !(u.starts_with("http://") || u.starts_with("https://"))
@@ -328,6 +353,10 @@ impl Config {
             torrent_dht_enabled,
             mirror_discovery_enabled,
             federation_enabled,
+            update_check_hourly,
+            update_repo,
+            update_api,
+            updates_path,
             qbt_url,
             qbt_username,
             qbt_password,
@@ -602,6 +631,8 @@ mod tests {
         assert!(!c.torrent_dht_enabled);
         assert!(!c.mirror_discovery_enabled);
         assert!(!c.federation_enabled);
+        assert!(!c.update_check_hourly, "no request nobody asked for");
+        assert!(cfg(&[BASE, &[("UPDATE_REPO", "a/b/c")]].concat()).is_err());
         assert_eq!(c.qbt_url, None);
         let sec = &c.security;
         assert_eq!(sec.session_idle.as_secs(), 30 * 60);

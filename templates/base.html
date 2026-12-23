@@ -13,6 +13,10 @@
   <div class="wrap header-inner">
     <div class="brand">
       <a class="site-title glow-text" href="/">{{ l.site.name }}</a>
+      {% if let Some(nav) = l.nav %}{% if let Some(v) = nav.version %}
+      {% if let Some(newer) = v.1 %}<a class="version version-new" href="/admin/update">v{{ v.0 }} -&gt; v{{ newer }} update available</a>
+      {% else %}<a class="version" href="/admin/update">v{{ v.0 }}</a>{% endif %}
+      {% endif %}{% endif %}
       {% if !l.site.tagline.is_empty() %}<p class="tagline">{{ l.site.tagline }}</p>{% endif %}
     </div>
     {% if let Some(nav) = l.nav %}

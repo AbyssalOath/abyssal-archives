@@ -12,6 +12,16 @@ Notable changes to this project, newest first.
   change. This adds a database migration.
 - Links with the old name of a renamed project or version now redirect to the new
   one. This works for renames made from now on.
+- Updates with one click, or with `scripts/update.sh`. An exact snapshot of the whole
+  site is saved first, and put back by itself if the new version does not start.
+  **Undo this update** or `scripts/rollback.sh undo` returns to it later, and works
+  without the website, the database or the internet
+  ([docs/UPDATING.md](docs/UPDATING.md)).
+- The version is at the top left for administrators, with a "Check for updates" button
+  and an optional hourly check. `install.sh` asks about it; it is off unless you say yes.
+- `install.sh` can use the signed prebuilt image instead of building the program.
+- Releases come with prebuilt images for amd64 and arm64, SHA-256 and SHA-512
+  checksums, and Cosign signatures ([docs/RELEASING.md](docs/RELEASING.md)).
 - `scripts/restore.sh` restores a backup, in place or on a new machine. It checks
   the backup before changing anything, saves the current state first, and puts it
   back if a step fails. CI tests it on a real site.
@@ -31,6 +41,8 @@ Notable changes to this project, newest first.
 
 ### Security
 
+- Sign-in lockouts now survive a restart. The counts are stored for at most 24 hours,
+  without addresses or names. This adds a database migration.
 - `scripts/backup.sh` no longer writes an unencrypted backup when encryption is set
   up but `age` or `gpg` is missing. It stops and says so. It also no longer leaves
   a cut-off dump behind when the dump fails, and adds checksums.
@@ -54,6 +66,7 @@ Notable changes to this project, newest first.
 
 ### Changed
 
+- Cloudflare R2 is labeled experimental.
 - Updated the bundled MariaDB (11.8.9 to 11.8.10, with crash recovery fixes)
   and Caddy (2.11.7 to 2.11.9, with security fixes).
 - Replaced the unmaintained `chrono` library with `time`. Dates look and are

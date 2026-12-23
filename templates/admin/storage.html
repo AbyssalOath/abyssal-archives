@@ -54,8 +54,9 @@
 {% endif %}
 
 <section class="card">
-  <h2>Cloudflare R2</h2>
-  <p>Optional. Needs an R2 subscription on your Cloudflare account. Steps (details in docs/DOWNLOADS.md):</p>
+  <h2>Cloudflare R2 <span class="badge">experimental</span></h2>
+  <p>Optional, and experimental in this version: test it with your own bucket before you rely on it. You can turn it
+    off at any time; this server keeps every file. Needs an R2 subscription on your Cloudflare account. Steps (details in docs/DOWNLOADS.md):</p>
   <ol>
     <li>R2: create a bucket (e.g. <code>abyssal-downloads</code>).</li>
     <li>The bucket's Settings, <strong>Custom Domains</strong>: connect a hostname of your zone, e.g.

@@ -86,12 +86,17 @@ tested) or **NOTE**. Every fix has tests (unit tests, `tests/security.rs`,
 | 73 | Access | `src/routes/public.rs`, `src/db/queries.rs` | Info | BY DESIGN | Old names of renamed projects and versions redirect. A hidden target answers 404, so the new name does not leak; a member cannot take a name that leads to someone else's project; names that were never public are not kept, so renaming cannot reserve them (`tests/drafts.rs`) |
 | 74 | Backup | `scripts/backup.sh` | Medium | FIXED | With a recipient set but `age`/`gpg` missing, the backup (every secret included) was written unencrypted. It now stops first |
 | 75 | Backup | `scripts/restore.sh`, `src/restore.rs` | Info | BY DESIGN | A restore ends all sessions, and a copy on another machine loses the R2 secret so it cannot delete from the real bucket. It does bring back old passwords and removed passkeys; the script says so before asking (`tests/restore.rs`, `tests/backup_restore.py`) |
+| 76 | Auth | `src/ratelimit.rs`, `migrations/0014_sign_in_failures.sql` | Low | FIXED | Restarting the app cleared sign-in lockouts. They are now stored for at most 24 hours. Addresses and typed names are kept only as an HMAC whose key comes from `DATABASE_URL`, so a database dump alone does not reveal them (`tests/lockout.rs`) |
+| 77 | Updates | `src/update.rs`, `scripts/updater.sh` | - | NEW | The app has no Docker access. It can only leave a line in a folder; the host reads at most 200 bytes of it, never follows links, and accepts three requests: update to a newer version, undo to a listed snapshot, save a snapshot. A taken-over app could therefore undo to an old state or take the site away for a minute, but not run its own code. The status folder is read-only for the app |
+| 78 | Updates | `scripts/lib/release.sh`, `.github/workflows/release.yml` | - | NEW | Nothing from a download is used before Cosign has checked that this repository's release workflow signed it for exactly this version. The signed list covers the program files and the image's digest. Older versions are refused, except as an undo. Refusals are tested: changed files, a foreign key, a missing signature (`tests/update_undo.py`) |
+| 79 | Updates | `src/routes/update.rs` | - | NEW | Update, undo and snapshot ask for the password and second factor again (rate-limited like sign-in) and are logged. An undo brings back old passwords, disabled accounts and removed passkeys; the page says so, and all sessions end |
+| 80 | Updates | `scripts/lib/snapshot.sh` | Info | BY DESIGN | Snapshots hold every secret and are not encrypted. The folder is mode 700, not mounted into any container, and refused inside the storage or incoming folder |
 
 ## Not changed, by design
 
-- Single-instance, in-memory rate limiting and connection tracking (reset on
-  restart): adequate for one container; a shared store would be needed to
-  scale out.
+- Single-instance, in-memory rate limiting and connection tracking: adequate for
+  one container; a shared store would be needed to scale out. Only sign-in
+  lockouts survive a restart (row 76).
 - The per-username login backoff lets anyone delay the admin's login by at
   most 15 minutes at a time; that bound is deliberate (an IP allowlist or
   ADMIN_HOST + Cloudflare Access removes the exposure entirely).

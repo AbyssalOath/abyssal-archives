@@ -319,16 +319,8 @@ if [ "$live_tables" -gt 0 ]; then
         }
         saved_ts="$(sed -n 's|^Restore it with: scripts/restore.sh ||p' "${tmp}/backup.log")"
         db_dump "${tmp}/before.sql" || die "Could not save the current state."
-        # What is in the R2 bucket now (src/restore.rs). Older databases do not
-        # have these tables.
-        {
-                db_query "SELECT 'T', CONCAT(
-                        COALESCE((SELECT s.value FROM site_settings s WHERE s.\`key\` = 'r2.account_id'), ''), '/',
-                        COALESCE((SELECT NULLIF(s.value, '') FROM site_settings s WHERE s.\`key\` = 'r2.jurisdiction'), 'default'), '/',
-                        COALESCE((SELECT s.value FROM site_settings s WHERE s.\`key\` = 'r2.bucket'), ''))" "$db"
-                db_query "SELECT 'U', o.target, o.object_key, COALESCE(f.sha256, '') FROM r2_objects o LEFT JOIN files f ON f.id = o.file_id WHERE o.status = 'uploaded'" "$db"
-                db_query "SELECT 'D', target, object_key FROM r2_deletions" "$db"
-        } > "${tmp}/r2.tsv" 2> /dev/null || true
+        # What is in the R2 bucket now (src/restore.rs).
+        r2_lines "$db" > "${tmp}/r2.tsv"
         stage=replaced
 else
         stage=filling

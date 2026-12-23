@@ -4,6 +4,10 @@ set -e # exit immediately if any command fails, rather than plowing ahead
 # Installs (or re-runs safely on) a file hosting site. Every prompt is
 # skipped when its answer is already recorded in .env, so re-running only
 # rebuilds and restarts the containers.
+#
+#   ./install.sh                    # install, or continue an install
+#   ./install.sh --settings-only    # for updates: adds new settings and folders,
+#                                   # asks nothing and starts nothing
 
 cd "$(dirname "$0")"
 # shellcheck source=scripts/lib/env.sh
@@ -12,6 +16,17 @@ source scripts/lib/env.sh
 source scripts/lib/qbittorrent.sh
 # shellcheck source=scripts/lib/seeder-setup.sh
 source scripts/lib/seeder-setup.sh
+# shellcheck source=scripts/lib/release.sh
+source scripts/lib/release.sh
+
+settings_only=0
+if [ "${1:-}" = "--settings-only" ]; then
+        settings_only=1
+        if [ ! -f .env ]; then
+                echo "--settings-only needs an installed site (.env)."
+                exit 1
+        fi
+fi
 
 echo "=== File Hosting Site Installer ==="
 
@@ -41,6 +56,7 @@ fi
 # run before that) and again further down for HTTP_PORT.
 
 # --- Generate .env if it doesn't exist ---
+new_install=0
 if [ -f .env ]; then
         echo ".env already exists -- skipping secret generation (existing install detected)."
         # Refuse to leave secrets readable by other users.
@@ -50,6 +66,7 @@ if [ -f .env ]; then
                 echo "If other people have access to this machine, rotate the secrets in it."
         fi
 else
+        new_install=1
         echo "Generating secrets..."
         MARIADB_ROOT_PASSWORD=$(openssl rand -hex 24)
         MARIADB_PASSWORD=$(openssl rand -hex 24)
@@ -133,6 +150,10 @@ ensure_default RATE_LIMIT_PER_MINUTE 600
 ensure_default VERIFY_PROXY_URL ""
 ensure_default APP_MEMORY_LIMIT 1g
 ensure_default APP_CPUS 2
+# Updates and snapshots (docs/UPDATING.md).
+ensure_default SNAPSHOT_HOST_PATH ./data/snapshots
+ensure_default SNAPSHOT_KEEP 3
+ensure_default UPDATES_HOST_PATH ./data/updates
 # MariaDB gets no host port unless DB_PUBLISH=true (then the override file
 # publishes it on 127.0.0.1:DB_PORT for host tools).
 if ! env_has DB_PUBLISH; then
@@ -166,6 +187,29 @@ if ! env_has SETUP_ENABLED || [ "$(env_get SETUP_ENABLED)" = "true" ]; then
 fi
 if [ -n "$added_defaults" ]; then
         echo "Added default values to .env for:${added_defaults}"
+fi
+
+# --- Updates folder ---
+# The app leaves update requests in "request" and reads "status"; the host does
+# the rest (scripts/updater.sh). Both have to delete from "request", so it
+# belongs to the container user and your group.
+ensure_updates_folder() {
+        local dir gid
+        dir="$(env_get UPDATES_HOST_PATH)"
+        gid="$(id -g)"
+        (umask 022 && mkdir -p "$dir/request" "$dir/status")
+        if [ "$(stat -c '%u:%g %a' "$dir/request")" = "${APP_UID}:${gid} 770" ]; then
+                return
+        fi
+        # chgrp and chmod first would fail as another user, so all or nothing.
+        docker run --rm --network none --user 0 --entrypoint sh -v "$(cd "$dir" && pwd):/u" \
+                "$(sed -nE 's/^ +image: (mariadb:.*)/\1/p' docker-compose.yml | head -n 1)" -c \
+                "chown ${APP_UID}:${gid} /u/request && chmod 770 /u/request" < /dev/null > /dev/null 2>&1 \
+                || echo "WARNING: could not prepare ${dir}/request; updating from the website will not work."
+}
+if [ "$settings_only" = 1 ]; then
+        ensure_updates_folder
+        exit 0
 fi
 
 # --- Site name ---
@@ -474,10 +518,79 @@ if ! env_has COMPOSE_PROFILES || [ "$profiles" != "$profiles_before" ]; then
         echo "COMPOSE_PROFILES set to '${profiles}'."
 fi
 
+# --- Updates ---
+if env_has UPDATE_CHECK_HOURLY; then
+        echo "Update check choice already recorded in .env -- skipping prompt."
+else
+        echo ""
+        echo "Look for a new version every hour and show it to administrators?"
+        echo "This asks GitHub for the newest version number and sends nothing about your"
+        echo "site; GitHub sees this server's IP address. Without it, there is a"
+        echo "\"Check for updates\" button. You can change this at /admin/update."
+        # No answer (no terminal): no requests nobody agreed to.
+        read -rp "Check every hour? [Y/n]: " answer || answer=n
+        case "$answer" in [Nn]*) env_set UPDATE_CHECK_HOURLY false ;; *) env_set UPDATE_CHECK_HOURLY true ;; esac
+fi
+
+# --- Where the program comes from ---
+# "release": the signed prebuilt image. "build": built here from these files.
+if ! env_has APP_IMAGE_SOURCE; then
+        source_choice=2
+        if [ "$new_install" = 1 ]; then
+                echo ""
+                echo "How should the site's program get here?"
+                echo "  1) Download the prebuilt image (quick; its signature is checked)"
+                echo "  2) Build it on this machine from the source (several minutes, 2 GB of memory)"
+                read -rp "Choice [1/2, default 1]: " source_choice || source_choice=2
+        fi
+        if [ "${source_choice:-1}" = 1 ]; then env_set APP_IMAGE_SOURCE release; else env_set APP_IMAGE_SOURCE build; fi
+fi
+
+# Gets the prebuilt image of exactly these files. Returns 1 if there is none,
+# which is normal between two releases; a bad signature stops the install.
+use_prebuilt_image() {
+        local version tag work image have placed
+        version="$(files_version)"
+        if [ -e .git ] && command -v git > /dev/null; then
+                tag="$(git tag --points-at HEAD 2> /dev/null || true)"
+                # Written by an update (scripts/lib/snapshot.sh): then the files are a
+                # release although git sees changes.
+                placed="$(env_get SNAPSHOT_HOST_PATH)/.state/program-files.sha256"
+                if ! { grep -qx "v${version}" <<< "$tag" && [ -z "$(git status --porcelain --untracked-files=no 2> /dev/null)" ]; } \
+                        && ! { [ -f "$placed" ] && sha256sum -c --status "$placed" 2> /dev/null; }; then
+                        echo "These files are not exactly a released version."
+                        return 1
+                fi
+        fi
+        have="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$(app_image)" 2> /dev/null || true)"
+        if [ "$have" = "$version" ]; then
+                echo "The image of version ${version} is here already."
+                return 0
+        fi
+        work="$(mktemp -d)"
+        echo "Downloading version ${version} and checking its signature..."
+        if ! image="$(release_fetch "$version" "$work")"; then
+                have="$([ -f "$work/cosign.log" ] && echo refused || echo missing)"
+                rm -rf "$work"
+                if [ "$have" = refused ]; then
+                        echo "Stopping here. Please report this (SECURITY.md)."
+                        exit 1
+                fi
+                return 1
+        fi
+        rm -rf "$work"
+        docker pull -q "$image" > /dev/null && docker tag "$image" "$(app_image)"
+}
+
 # --- Build and start ---
 echo ""
-echo "Building and starting containers..."
-docker compose build
+if [ "$(env_get APP_IMAGE_SOURCE)" = release ] && use_prebuilt_image; then
+        echo "Starting containers..."
+else
+        echo "Building and starting containers..."
+        docker compose build
+fi
+ensure_updates_folder
 if ! ownership_ok; then
         # No root/sudo here, but Docker can do it: a one-off root container
         # (MariaDB image: it has a shell, the distroless app image does not).
@@ -509,6 +622,23 @@ esac
 if [ "$caddyfile_written" = "1" ]; then
         docker compose restart caddy > /dev/null 2>&1 || true
 fi
+
+# --- Updating from the website ---
+if ! env_has UPDATER_SERVICE; then
+        echo ""
+        echo "Update and undo updates with one click at /admin/update? The website itself"
+        echo "cannot touch Docker, so this adds a small systemd service that waits for its"
+        echo "requests (needs sudo). Without it, use scripts/update.sh."
+        read -rp "Set it up? [Y/n]: " answer || answer=n
+        case "$answer" in
+        [Nn]*) env_set UPDATER_SERVICE false ;;
+        *) if scripts/updater.sh install; then env_set UPDATER_SERVICE true; else env_set UPDATER_SERVICE false; fi ;;
+        esac
+        if [ "$(env_get UPDATER_SERVICE)" = false ]; then
+                echo "To set it up later: scripts/updater.sh install"
+        fi
+fi
+scripts/updater.sh status || true
 
 echo ""
 echo "=== Done ==="

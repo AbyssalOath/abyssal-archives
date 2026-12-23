@@ -18,7 +18,7 @@ it any time from the admin settings page. (The code itself is called
   direct download URLs** (`/p/<project>/<version>/<path>`, plain GET with
   Range / resume, works with curl and wget), plus `/p/<project>/latest` and
   `/p/<project>/latest/download` ([docs/DOWNLOADS.md](docs/DOWNLOADS.md)).
-- Optional **Cloudflare R2** download origin (Admin, Storage): published files
+- Optional **Cloudflare R2** download origin (Admin, Storage; *experimental*): published files
   are copied to your bucket and the same URLs redirect there, while this
   server keeps the master copy ([docs/DOWNLOADS.md](docs/DOWNLOADS.md)).
 - Integrity: SHA-256 and SHA-512 for every file (computed in one streaming pass),
@@ -105,7 +105,10 @@ defaults, so re-running it is also how you upgrade (see [Upgrading](#upgrading))
       qBittorrent's config and enables the `seeder` profile
       ([docs/TORRENTS.md](docs/TORRENTS.md)).
 9. Writes `COMPOSE_PROFILES` once, from all choices (e.g. `caddy,seeder`).
-10. Runs `docker compose build` and `docker compose up -d`, then prints the URL,
+10. Asks whether to look for updates every hour, and, on a new install, whether to
+   download the signed prebuilt image or build the program here.
+11. Gets the image, runs `docker compose up -d`, offers the service for one-click
+   updates ([docs/UPDATING.md](docs/UPDATING.md)), then prints the URL,
    the enabled options, the `/setup` reminder, the incoming folder path with a
    ready-to-copy `rsync` command, and for option 3 the qBittorrent Web UI
    location (127.0.0.1 only, via SSH tunnel) and the result of
@@ -184,7 +187,10 @@ lists every problem at once.
 | `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP` | `1024`, `64` | Connection caps |
 | `DOWNLOAD_MAX_CONCURRENT`, `DOWNLOAD_MAX_PER_IP` | `64`, `4` | Concurrent downloads |
 | `IMPORT_CONCURRENCY`, `STORAGE_MIN_FREE_BYTES` | `1`, `1G` | Hashing jobs at once; free-space reserve |
-| `VERIFY_PROXY_URL` | *(empty)* | Proxy for mirror Verify |
+| `VERIFY_PROXY_URL` | *(empty)* | Proxy for mirror Verify and update checks |
+| `UPDATE_CHECK_HOURLY` | `false` | Ask GitHub for a new version every hour (install.sh asks) |
+| `APP_IMAGE_SOURCE` | `build` | `release` = signed prebuilt image, `build` = built here |
+| `SNAPSHOT_HOST_PATH`, `SNAPSHOT_KEEP` | `./data/snapshots`, `3` | Snapshots for undoing updates |
 | `APP_MEMORY_LIMIT`, `APP_CPUS`, `APP_PIDS_LIMIT` | `1g`, `2`, `256` | App container limits |
 | `DB_PUBLISH` | `false` | Publish MariaDB on 127.0.0.1:`DB_PORT` |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
@@ -244,9 +250,10 @@ re-import it).
 
 ## External sharing
 
-Everything here is **off by default**. With all toggles off, the app makes no
-outbound requests (the only one it ever makes is an admin's explicit mirror
-**Verify**) and opens no torrent ports.
+Everything here is **off by default**. With all toggles off, nothing is sent to other
+sites unless an admin clicks mirror **Verify** or **Check for updates**, and no torrent
+ports are open ([docs/PRIVACY.md](docs/PRIVACY.md) lists everything that can leave the
+server).
 
 - **Mirrors** ([docs/MIRRORS.md](docs/MIRRORS.md)): per-file links to copies
   on Archive.org, GitHub Releases or other servers, added by the admin
@@ -356,19 +363,24 @@ and copy the storage folder back (owned by UID/GID 10001). Also keep a copy of
 
 ## Upgrading
 
-1. **Back up first**: `scripts/backup.sh` (database + configuration) and a
-   copy of the storage folder (see [docs/BACKUP.md](docs/BACKUP.md)). New
-   versions may add database migrations, which run automatically at startup
-   and cannot be undone by downgrading.
-2. `git pull`
-3. `./install.sh`: asks only about settings that are new, appends new
-   defaults, rebuilds and restarts. (`docker compose up -d --build` does the
-   rebuild/restart alone if nothing in `.env` needs adding.)
-4. Check the commit history for notes on what changed.
+- On the website: click the version at the top left, then **Update now**.
+- Or on the server: `scripts/update.sh apply`
+
+Both check the release's signature, save an exact snapshot first, and undo the update
+by themselves if the new version does not start. To go back later, use **Undo this
+update** or `scripts/rollback.sh undo`. See [docs/UPDATING.md](docs/UPDATING.md).
+
+With git instead, for example to run unreleased code: make a backup
+(`scripts/backup.sh`) and a snapshot (`scripts/rollback.sh snapshot`), then `git pull`
+and `./install.sh`. Database changes run at startup; only the snapshot can take them
+back.
 
 ## Security
 
 - [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md): findings and fixes.
+- [docs/UPDATING.md](docs/UPDATING.md): updates, snapshots and undo.
+- [docs/RELEASING.md](docs/RELEASING.md): how releases are made, and how to check
+  their signatures.
 - [docs/HARDENING.md](docs/HARDENING.md): trusted proxies (Cloudflare Tunnel,
   NPM), ADMIN_HOST + Cloudflare Access, 2FA and lockout recovery, HSTS,
   cloudflared, container hardening, secret rotation.
@@ -399,6 +411,7 @@ cargo test -- --ignored                # network tests: mirror Verify against a 
                                         # and R2 against a local S3 server (needs R2_ENDPOINT_OVERRIDE,
                                         # R2_SIGNING_REGION=us-east-1, R2_TEST_KEY/_SECRET/_BUCKET; see src/r2.rs)
 python3 tests/backup_restore.py         # backup.sh and restore.sh on a throwaway site in Docker
+python3 tests/update_undo.py            # updates between throwaway versions, undone, and killed at every step (Docker)
 python3 tests/browser/flow.py http://localhost:8080   # real-browser flow (Playwright), FRESH site only
 ```
 
@@ -425,6 +438,7 @@ src/
                      review, limits), account.rs, mod.rs (router, middleware)
   importer.rs        bulk imports: batches, duplicates, skips, free space
   r2.rs              optional Cloudflare R2 copy: S3 SigV4 client, sync job
+  update.rs          update check, and requests to scripts/updater.sh on the host
   tree.rs            release files as a folder tree for the templates
   db/                models.rs, queries.rs, mod.rs (pool + migrations)
   storage/           mod.rs (StorageBackend trait), local.rs, smb.rs (stub)
@@ -449,10 +463,11 @@ static/style.css     the theme, embedded in the binary
 migrations/          SQL migrations
 scripts/             set-site-name.sh, set-download-url.sh, check-seeder-ip.sh,
                      enable-seeder.sh, disable-seeder.sh, backup.sh,
-                     restore.sh, lib/env.sh, lib/db.sh, lib/qbittorrent.sh, lib/seeder-setup.sh
+                     restore.sh, release.sh, lib/env.sh, lib/db.sh, lib/qbittorrent.sh, lib/seeder-setup.sh
 docs/                IMPORT.md, STORAGE.md, MIRRORS.md, SANITIZE.md, TORRENTS.md,
                      FUTURE.md, SECURITY-REVIEW.md, HARDENING.md, PRIVACY.md,
-                     VERIFYING.md, BACKUP.md, MEMBERS.md, DOWNLOADS.md
+                     VERIFYING.md, BACKUP.md, MEMBERS.md, DOWNLOADS.md,
+                     RELEASING.md
 tests/               integration.rs, security.rs, members.rs, releases.rs (database),
                      backup_restore.py (Docker), browser/flow.py (headless Chromium)
 ```
@@ -473,8 +488,8 @@ Where the requirements left room, the simplest option was chosen:
   points, even on one disk, so with separate `storage` and `incoming` mounts an
   import copies and then deletes the original. [docs/IMPORT.md](docs/IMPORT.md)
   shows a single-mount override that makes imports an instant rename.
-- **Login rate limit:** per client IP and per username, in memory; after 5
-  failures each further one doubles a lockout (30 s up to 15 min). Sessions
+- **Login rate limit:** per client IP and per username; after 5 failures each
+  further one doubles a lockout (30 s up to 15 min), also across restarts. Sessions
   end after 30 minutes idle or 12 hours, whichever comes first.
 - **`MAX_UPLOAD_BYTES`** applies to a whole upload request (all files in it).
 - **Recompute hashes** marks a file failed when its SHA-256 changed, not

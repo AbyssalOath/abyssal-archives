@@ -38,6 +38,8 @@ services:
       start_period: 30s
 
   app:
+    # Built here, or the signed prebuilt image under the same name
+    # (APP_IMAGE_SOURCE in .env; install.sh and scripts/update.sh fetch it).
     build: .
     image: ${COMPOSE_PROJECT_NAME:-filehost}-app:latest
     container_name: ${COMPOSE_PROJECT_NAME:-filehost}-app
@@ -109,6 +111,9 @@ services:
       IMPORT_CONCURRENCY: ${IMPORT_CONCURRENCY:-1}
       STORAGE_MIN_FREE_BYTES: ${STORAGE_MIN_FREE_BYTES:-1G}
       VERIFY_PROXY_URL: ${VERIFY_PROXY_URL:-}
+      UPDATE_CHECK_HOURLY: ${UPDATE_CHECK_HOURLY:-false}
+      UPDATE_REPO: ${UPDATE_REPO:-}
+      UPDATES_PATH: /updates
       RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
     # Host bind mounts, owned by the container user (UID/GID 10001), so files
     # can be rsynced straight into the incoming folder. Two separate mounts
@@ -117,6 +122,10 @@ services:
     volumes:
       - ${STORAGE_HOST_PATH:-./data/storage}:${STORAGE_PATH:-/data/storage}
       - ${INCOMING_HOST_PATH:-./data/incoming}:${INCOMING_PATH:-/data/incoming}
+      # How /admin/update asks the host for an update (scripts/updater.sh). The
+      # app can leave a request and read the status; it has no access to Docker.
+      - ${UPDATES_HOST_PATH:-./data/updates}/request:/updates/request
+      - ${UPDATES_HOST_PATH:-./data/updates}/status:/updates/status:ro
     ports:
       - "${APP_HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
 

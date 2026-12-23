@@ -1,0 +1,208 @@
+# Releases: prebuilt images on ghcr.io, checksums, Cosign signatures and a
+# GitHub release. How to make one: docs/RELEASING.md.
+#
+# * A version tag (v0.1.0) makes a real release. Only in a public repository:
+#   every signature puts the repository's name in a public log for good.
+# * "Run workflow" is a rehearsal: it builds and tests everything and keeps the
+#   files for a few days, but publishes and signs nothing.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  # First, because the rest takes a while.
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      image: ${{ steps.version.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Can this become a release?
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        run: |
+          scripts/release.sh check "$GITHUB_REF_NAME"
+          if [ "$VISIBILITY" != "public" ]; then
+            echo "::error::The repository is ${VISIBILITY}. Releases are signed in a public log, so make it public first, or use 'Run workflow' for a rehearsal."
+            exit 1
+          fi
+          # Published versions never change.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "::error::${GITHUB_REF_NAME} is already released. Use a new version."
+            exit 1
+          fi
+      - id: version
+        run: |
+          echo "version=$(sed -nE 's/^version = "(.*)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  image:
+    needs: check
+    name: image (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include: # each on its own kind of machine, not emulated
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      FILE: abyssal-archives-${{ needs.check.outputs.version }}-image-linux-${{ matrix.arch }}.tar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # No build cache: a release is built from the pinned sources only.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          provenance: false # not possible in this file format; Cosign signs instead
+          outputs: type=docker,dest=${{ env.FILE }}
+          tags: filehost:${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.title=Abyssal Archives
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.check.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+      # This exact file is tested here, then published.
+      - run: docker load -i "$FILE" && scripts/release.sh smoke "filehost:${{ matrix.arch }}"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: filehost:${{ matrix.arch }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ env.FILE }}
+          if-no-files-found: error
+          retention-days: 3
+
+  files:
+    needs: [check, ci, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-cyclonedx # made by ci.yml
+          path: sbom
+      - run: |
+          cp sbom/filehost.cdx.json "dist/abyssal-archives-${VERSION}-sbom.cdx.json"
+          scripts/release.sh files "$VERSION" dist
+          scripts/release.sh notes "$VERSION" | tee "$GITHUB_STEP_SUMMARY" > release-notes.md
+          cat dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            dist/
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 3
+
+  # Everything from here on is public and cannot be taken back.
+  publish:
+    needs: [check, files]
+    if: github.event_name == 'push' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the GitHub release
+      packages: write # the image
+      id-token: write # proves to Cosign that this workflow is signing
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      IMAGE: ${{ needs.check.outputs.image }}
+      IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+      - run: cd dist && sha256sum -c SHA256SUMS.txt && sha512sum -c SHA512SUMS.txt
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Push the image
+        id: push
+        run: |
+          ref="$(scripts/release.sh push "$VERSION" dist "$IMAGE")" # on its own line, so that a failure stops here
+          scripts/release.sh image "$VERSION" dist "$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Can everyone download it?
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          if ! DOCKER_CONFIG="$(mktemp -d)" docker manifest inspect "$REF" > /dev/null; then
+            echo "::error::The image is still private. On GitHub: Packages, abyssal-archives, Package settings, Change visibility, Public. Then re-run this job."
+            exit 1
+          fi
+      # Without a stored key: GitHub vouches that this workflow signs.
+      - name: Sign, then check the signatures the way a server does
+        env:
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$REF" > /dev/null
+          cd dist
+          for f in SHA256SUMS.txt SHA512SUMS.txt; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+            cosign verify-blob --bundle "$f.sigstore.json" --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$f"
+          done
+      # Last: servers look for new versions here, so everything must be ready.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.push.outputs.ref }}
+        run: |
+          echo "Image: \`$REF\`" >> release-notes.md
+          options=()
+          if [[ "$VERSION" == *-* ]]; then
+            options+=(--prerelease)
+          else
+            docker buildx imagetools create -t "$IMAGE:latest" "$REF"
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md "${options[@]}" dist/*

@@ -3,9 +3,9 @@
 //! in AppState.
 //!
 //! The env-backed settings (SITE_NAME, SITE_TAGLINE, DOWNLOAD_BASE_URL and
-//! the four sharing toggles) are copied from the environment into the table
+//! the four sharing toggles, UPDATE_CHECK_HOURLY) are copied from the environment into the table
 //! at every startup, *until* the admin saves a different value in
-//! /admin/settings. That save records an `override.<key>` marker, after which
+//! /admin/settings (or /admin/update). That save records an `override.<key>` marker, after which
 //! the database value wins. Saving a value equal to the env value removes the
 //! marker, handing control back to .env.
 
@@ -22,6 +22,8 @@ pub const EXTERNAL_MIRRORS_ENABLED: &str = "external_mirrors_enabled";
 pub const TORRENT_DHT_ENABLED: &str = "torrent_dht_enabled";
 pub const MIRROR_DISCOVERY_ENABLED: &str = "mirror_discovery_enabled";
 pub const FEDERATION_ENABLED: &str = "federation_enabled";
+/// Set on /admin/update.
+pub const UPDATE_CHECK_HOURLY: &str = "update_check_hourly";
 /// The admin's OpenPGP public key, served at /gpg.pub (set in /admin/settings).
 pub const GPG_PUBLIC_KEY: &str = "gpg_public_key";
 /// Member settings (docs/MEMBERS.md); database only, no .env counterpart.
@@ -90,6 +92,8 @@ pub struct SiteSettings {
     pub mirror_discovery_enabled: bool,
     /// Stub: no effect yet.
     pub federation_enabled: bool,
+    /// Look for a new version every hour.
+    pub update_check_hourly: bool,
     /// ASCII-armored public key for /gpg.pub ("" = not published).
     pub gpg_public_key: String,
     /// /register accepts account requests (each still needs approval).
@@ -115,7 +119,7 @@ fn flag(b: bool) -> String {
 }
 
 /// (key, value) for every env-backed setting, as stored in the table.
-fn env_backed_values(s: &SiteSettings) -> [(&'static str, String); 7] {
+fn env_backed_values(s: &SiteSettings) -> [(&'static str, String); 8] {
     [
         (SITE_NAME, s.name.clone()),
         (SITE_TAGLINE, s.tagline.clone()),
@@ -124,6 +128,7 @@ fn env_backed_values(s: &SiteSettings) -> [(&'static str, String); 7] {
         (TORRENT_DHT_ENABLED, flag(s.torrent_dht_enabled)),
         (MIRROR_DISCOVERY_ENABLED, flag(s.mirror_discovery_enabled)),
         (FEDERATION_ENABLED, flag(s.federation_enabled)),
+        (UPDATE_CHECK_HOURLY, flag(s.update_check_hourly)),
     ]
 }
 
@@ -138,6 +143,7 @@ fn from_env(config: &Config) -> SiteSettings {
         torrent_dht_enabled: config.torrent_dht_enabled,
         mirror_discovery_enabled: config.mirror_discovery_enabled,
         federation_enabled: config.federation_enabled,
+        update_check_hourly: config.update_check_hourly,
         gpg_public_key: String::new(),
         // ALLOW_REGISTRATION only seeds the setting on first start; after
         // that /admin/settings owns it.
@@ -195,6 +201,7 @@ pub async fn load(db: &MySqlPool) -> sqlx::Result<SiteSettings> {
             TORRENT_DHT_ENABLED => s.torrent_dht_enabled = on,
             MIRROR_DISCOVERY_ENABLED => s.mirror_discovery_enabled = on,
             FEDERATION_ENABLED => s.federation_enabled = on,
+            UPDATE_CHECK_HOURLY => s.update_check_hourly = on,
             GPG_PUBLIC_KEY => s.gpg_public_key = v,
             REGISTRATION_OPEN => s.registration_open = on,
             CONTACT_EMAIL => s.contact_email = v,

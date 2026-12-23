@@ -41,8 +41,11 @@ language. "The operator" is whoever runs this site.
   `/etc/docker/daemon.json`, e.g.
   `{"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"5"}}`,
   and keep only what you need.
-- Rate limiting keeps recent client addresses **in memory only** (never on
-  disk), forgotten after at most 24 hours or on restart.
+- Rate limiting keeps recent client addresses **in memory only**, forgotten on
+  restart. The one exception is failed sign-ins and account requests: a lockout
+  must survive a restart, so their counts are stored for at most 24 hours. The
+  address and the name are stored as a hash made with a secret that is not in the
+  database, never as themselves.
 
 ## Accounts (the administrator and members)
 
@@ -81,16 +84,18 @@ language. "The operator" is whoever runs this site.
 | Feature | What goes out | To whom |
 |---|---|---|
 | Mirror **Verify** (admin click) | one HTTP(S) download of the mirror URL; reveals this server's IP (or the `VERIFY_PROXY_URL` proxy's) | the mirror host |
+| **Check for updates** (admin click, or every hour if you turn that on) | a request for this project's newest version number. Nothing about your site; GitHub sees this server's IP address (or the `VERIFY_PROXY_URL` proxy's) | GitHub |
+| Installing a release (`install.sh`, `scripts/update.sh`, **Update now**) | downloads of the release, its image and the public keys that signatures are checked with; they see this server's IP address | GitHub, Sigstore, and the registries of the bundled images |
 | **Seeder** profile (qBittorrent behind a VPN) | BitTorrent traffic for torrents you add | peers, via your VPN provider |
 | Caddy with a domain | ACME certificate requests | Let's Encrypt |
-| **Cloudflare R2** (Admin, Storage) | published files (uploads and deletions, signed with your R2 API key) | Cloudflare R2 |
+| **Cloudflare R2** (Admin, Storage; experimental) | published files (uploads and deletions, signed with your R2 API key) | Cloudflare R2 |
 
 With R2 serving downloads, visitors' browsers are redirected to your R2
 custom domain, so Cloudflare (not this server) sees those requests. The
 redirect itself carries no visitor data.
 
-The app never phones home, checks for updates, or contacts Archive.org,
-GitHub or any other service on its own. Mirror discovery and federation are
+The app never phones home. On its own it contacts nobody, not even for updates, unless
+you turn on the hourly check. Mirror discovery and federation are
 off and not implemented.
 
 ## Backups

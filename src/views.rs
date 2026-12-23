@@ -58,6 +58,8 @@ pub struct Nav {
     pub csrf: String,
     pub is_admin: bool,
     pub base: &'static str,
+    /// Administrators only: this version, and the newer one if there is one.
+    pub version: Option<(&'static str, Option<String>)>,
 }
 
 impl AppState {
@@ -72,6 +74,10 @@ impl AppState {
                 csrf: u.csrf.clone(),
                 is_admin: u.is_admin,
                 base: u.base(),
+                version: u.is_admin.then(|| {
+                    let newer = self.update.lock().unwrap().newer().map(str::to_string);
+                    (crate::update::CURRENT, newer)
+                }),
             }),
             refresh: None,
             totp_enabled: self.config.security.totp_enabled,

@@ -9,7 +9,7 @@ use sqlx::MySqlPool;
 use crate::checksums::Algo;
 use crate::config::Config;
 use crate::db::{self, queries};
-use crate::ratelimit::{LoginLimiter, RequestLimiter, SignupLimiter};
+use crate::ratelimit::{self, LoginLimiter, RequestLimiter, SignupLimiter};
 use crate::sanitize::StripperRegistry;
 use crate::settings::{self, SiteSettings};
 use crate::storage::StorageRegistry;
@@ -51,6 +51,8 @@ pub struct AppState {
     /// Optional Cloudflare R2 download origin (src/r2.rs).
     r2: Arc<RwLock<crate::r2::R2Settings>>,
     pub r2_status: Arc<Mutex<crate::r2::SyncStatus>>,
+    /// The last look for a new version (src/update.rs).
+    pub update: Arc<Mutex<crate::update::Checked>>,
     /// Wakes the R2 sync job.
     pub r2_wake: Arc<tokio::sync::Notify>,
 }
@@ -100,14 +102,15 @@ impl AppState {
                 config.security.audit_retention_days,
             );
         }
-        Ok(Self {
+        let key = ratelimit::Key::from_database_url(&config.database_url);
+        let state = Self {
             db,
             config: Arc::new(config),
             site: Arc::new(RwLock::new(site)),
             storage: Arc::new(storage),
-            login_limiter: Arc::new(LoginLimiter::default()),
-            second_factor_limiter: Arc::new(LoginLimiter::default()),
-            signup_limiter: Arc::new(SignupLimiter::default()),
+            login_limiter: Arc::new(LoginLimiter::new(key, "login")),
+            second_factor_limiter: Arc::new(LoginLimiter::new(key, "code")),
+            signup_limiter: Arc::new(SignupLimiter::new(key)),
             request_limiter: Arc::new(RequestLimiter::new(rate_limit)),
             // Downloads are counted per real client (behind a proxy too), so
             // nothing is exempt here.
@@ -126,8 +129,30 @@ impl AppState {
             passkey_challenges: Arc::default(),
             r2: Arc::new(RwLock::new(r2)),
             r2_status: Arc::new(Mutex::new(crate::r2::SyncStatus::default())),
+            update: Arc::default(),
             r2_wake: Arc::new(tokio::sync::Notify::new()),
-        })
+        };
+        if server {
+            state.note_new_version().await?;
+            ratelimit::load(&state).await?;
+        }
+        Ok(state)
+    }
+
+    /// Puts a change of the program's version in the audit log.
+    async fn note_new_version(&self) -> sqlx::Result<()> {
+        const KEY: &str = "app.version";
+        let rows = queries::all_settings(&self.db).await?;
+        let before = rows.into_iter().find(|(k, _)| k == KEY).map(|(_, v)| v);
+        let now = crate::update::CURRENT;
+        if before.as_deref() == Some(now) {
+            return Ok(());
+        }
+        if let Some(before) = before {
+            let what = format!("{before} -> {now}");
+            crate::audit::command(&self.db, "version-changed", &what, None).await;
+        }
+        queries::set_setting(&self.db, KEY, now).await
     }
 
     /// Imports and recomputes cannot survive a restart.
@@ -212,8 +237,8 @@ impl AppState {
     }
 }
 
-/// Purges expired and idle sessions, and audit log entries past
-/// AUDIT_RETENTION_DAYS (0 keeps them), every 10 minutes.
+/// Purges expired and idle sessions, old failed sign-in counts, and audit log
+/// entries past AUDIT_RETENTION_DAYS (0 keeps them), every 10 minutes.
 fn spawn_cleanup(db: MySqlPool, idle_secs: u64, audit_days: u32) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(600));
@@ -223,6 +248,10 @@ fn spawn_cleanup(db: MySqlPool, idle_secs: u64, audit_days: u32) {
                 Ok(0) => {}
                 Ok(n) => tracing::debug!(count = n, "expired sessions purged"),
                 Err(e) => tracing::warn!(error = %e, "session cleanup failed"),
+            }
+            let forget = ratelimit::FORGET_AFTER.as_secs();
+            if let Err(e) = queries::delete_old_sign_in_failures(&db, forget).await {
+                tracing::warn!(error = %e, "cleanup of failed sign-in counts failed");
             }
             if audit_days > 0 {
                 match queries::delete_old_audit(&db, audit_days).await {

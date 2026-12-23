@@ -92,11 +92,16 @@ main { flex: 1; padding-bottom: 2rem; }
   50%      { text-shadow: 0 0 10px var(--glow-strong), 0 0 24px var(--glow-faint); }
 }
 
+@keyframes notice {
+  0%, 100% { opacity: 0.75; text-shadow: none; }
+  50%      { opacity: 1; text-shadow: 0 0 10px var(--glow-strong), 0 0 24px var(--glow-faint); }
+}
+
 .glow      { animation: glow-box 4s ease-in-out infinite; }
 .glow-text { animation: glow-text 4s ease-in-out infinite; }
 
 @media (prefers-reduced-motion: reduce) {
-  .glow, .glow-text { animation: none; }
+  .glow, .glow-text, .version-new { animation: none; }
   .glow      { box-shadow: 0 0 8px var(--glow-faint); }
 }
 
@@ -139,6 +144,11 @@ main { flex: 1; padding-bottom: 2rem; }
 .project-card { margin: 0; }
 .project-card h2 { margin-top: 0; }
 .meta { color: var(--fg-muted); margin: 0; }
+
+/* The version next to the site name, for administrators. */
+.version { margin-left: 0.6rem; font-size: 0.85rem; color: var(--fg-muted); text-decoration: none; white-space: nowrap; }
+.version:hover { text-decoration: underline; }
+.version-new { color: var(--accent); font-weight: 700; animation: notice 2.5s ease-in-out infinite; }
 
 .badge {
   display: inline-block; padding: 0 0.45em; border: 1px solid var(--border-strong);
@@ -248,6 +258,7 @@ th { color: var(--fg-strong); }
 .form { display: flex; flex-direction: column; gap: 0.4rem; }
 .form label { color: var(--fg-strong); margin-top: 0.4rem; }
 .form button { align-self: flex-start; margin-top: 0.8rem; }
+.form .actions button { margin-top: 0; }
 .form-inline { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .form-inline label, .form-inline button { margin-top: 0; }
 .form-inline input[type="url"] { flex: 1 1 16rem; }

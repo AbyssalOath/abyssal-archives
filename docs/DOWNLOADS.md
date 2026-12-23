@@ -148,7 +148,11 @@ Costs nothing. It exposes the server's IP address, gives up Cloudflare's
 DDoS protection for that hostname, and the server's upload bandwidth limits
 every download.
 
-### (a) Cloudflare R2 (built in, optional)
+### (a) Cloudflare R2 (built in, optional, experimental)
+
+> **Experimental in v0.1.0.** It is tested against a local S3 server, but has seen
+> little use with real buckets. This server always keeps the master copy, so you can
+> turn it off at any time without losing files or changing links.
 
 R2 is Cloudflare's object storage, the service their terms point to for
 serving large files, with **free egress**: you pay for storage (about $0.015

@@ -2009,3 +2009,84 @@ pub async fn r2_failures(
     .fetch_all(db)
     .await
 }
+
+// ---- failed sign-ins (src/ratelimit.rs) ------------------------------------
+
+pub async fn sign_in_failures(
+    db: &MySqlPool,
+    since: i64,
+    limit: i64,
+) -> Result<Vec<crate::ratelimit::Saved>> {
+    let rows: Vec<(Vec<u8>, u32, i64, i64)> = sqlx::query_as(
+        "SELECT subject, failures, last_at, locked_until FROM sign_in_failures \
+         WHERE last_at > ? ORDER BY last_at DESC LIMIT ?",
+    )
+    .bind(since)
+    .bind(limit)
+    .fetch_all(db)
+    .await?;
+    let saved = rows
+        .into_iter()
+        .filter_map(|(s, failures, last_at, locked_until)| {
+            Some(crate::ratelimit::Saved {
+                subject: s.try_into().ok()?,
+                failures,
+                last_at,
+                locked_until,
+            })
+        });
+    Ok(saved.collect())
+}
+
+pub async fn save_sign_in_failures(
+    db: &MySqlPool,
+    write: &[crate::ratelimit::Saved],
+    delete: &[crate::ratelimit::Subject],
+) -> Result<()> {
+    let mut tx = db.begin().await?;
+    for w in write {
+        sqlx::query(
+            "INSERT INTO sign_in_failures (subject, failures, last_at, locked_until) VALUES (?, ?, ?, ?) \
+             ON DUPLICATE KEY UPDATE failures = VALUES(failures), last_at = VALUES(last_at), \
+             locked_until = VALUES(locked_until)",
+        )
+        .bind(&w.subject[..])
+        .bind(w.failures)
+        .bind(w.last_at)
+        .bind(w.locked_until)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for subject in delete {
+        sqlx::query("DELETE FROM sign_in_failures WHERE subject = ?")
+            .bind(&subject[..])
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+/// Forgets failures older than `secs`.
+pub async fn delete_old_sign_in_failures(db: &MySqlPool, secs: u64) -> Result<u64> {
+    let r = sqlx::query("DELETE FROM sign_in_failures WHERE last_at < UNIX_TIMESTAMP() - ?")
+        .bind(secs as i64)
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected())
+}
+
+/// Projects, releases, files and accounts created after a moment (Unix time).
+pub async fn created_since(db: &MySqlPool, unix: i64) -> Result<(i64, i64, i64, i64)> {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM projects WHERE created_at > FROM_UNIXTIME(?)), \
+         (SELECT COUNT(*) FROM releases WHERE created_at > FROM_UNIXTIME(?)), \
+         (SELECT COUNT(*) FROM files WHERE created_at > FROM_UNIXTIME(?)), \
+         (SELECT COUNT(*) FROM users WHERE created_at > FROM_UNIXTIME(?))",
+    )
+    .bind(unix)
+    .bind(unix)
+    .bind(unix)
+    .bind(unix)
+    .fetch_one(db)
+    .await
+}

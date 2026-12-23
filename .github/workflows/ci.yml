@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # not tags: release.yml runs these jobs itself
   pull_request:
+  workflow_call: # release.yml
   # New advisories appear without any change here; find them without a push.
   schedule:
     - cron: "23 6 * * 1" # Mondays, UTC
@@ -96,14 +98,15 @@ jobs:
       - run: cargo build --locked
       - name: Start the app
         run: |
-          mkdir -p /tmp/site/storage /tmp/site/incoming
+          mkdir -p /tmp/site/{storage,incoming,updates/request,updates/status}
+          cp tests/browser/status.json /tmp/site/updates/status/
           LISTEN_ADDR=127.0.0.1:18080 \
           DATABASE_URL=mysql://root:ci-root-password@127.0.0.1:3306/filehost_browser \
           SITE_NAME="Browser Test" PUBLIC_URL=http://localhost:18080 COOKIE_SECURE=false \
           TOTP_ENABLED=true TOTP_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
-          STORAGE_PATH=/tmp/site/storage INCOMING_PATH=/tmp/site/incoming \
+          STORAGE_PATH=/tmp/site/storage INCOMING_PATH=/tmp/site/incoming UPDATES_PATH=/tmp/site/updates \
             ./target/debug/filehost > /tmp/site/app.log 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18080/healthz && break; sleep 1; done
+          for _ in $(seq 1 30); do curl -sf http://127.0.0.1:18080/healthz && break; sleep 1; done
       - name: Browser flow (headless Chromium, pinned Playwright image)
         run: |
           docker run --rm --network host -v "$PWD/tests/browser:/t:ro" \
@@ -143,6 +146,9 @@ jobs:
       # shellcheck is preinstalled on GitHub's Ubuntu runners. -x follows the
       # `source scripts/lib/...` lines (paths are relative to the repo root).
       - run: shellcheck --version && shellcheck -x install.sh scripts/*.sh scripts/lib/*.sh
+      # The release workflow runs rarely, so find mistakes in it here.
+      - name: Check the workflows (actionlint, pinned image)
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
   audit:
     runs-on: ubuntu-latest
@@ -222,3 +228,7 @@ jobs:
       # machine". Builds the same image again, from the layers built above.
       - name: Backup and restore
         run: python3 tests/backup_restore.py
+      # Real updates between throwaway versions: signatures, undo, and being
+      # killed at every step. Its parts run side by side.
+      - name: Update and undo
+        run: python3 tests/update_undo.py

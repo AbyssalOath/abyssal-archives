@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block content %}
+{% let csrf = l.csrf() %}
+<h1>Updates</h1>
+{% if let Some(m) = flash %}<p class="alert alert-ok" role="status">{{ m }}</p>{% endif %}
+{% if let Some(b) = busy %}
+<p class="alert alert-ok glow" role="status"><strong>{{ b }}</strong> This page refreshes every 5 seconds. The site goes away
+  for a minute or so, and your browser then shows an error: wait a moment and reload.</p>
+{% else if let Some(r) = last %}
+<p class="alert {% if r.0 %}alert-ok{% else %}alert-error{% endif %}">{{ r.1 }} <span class="muted">({{ r.2 }})</span></p>
+{% endif %}
+
+<section class="card">
+  <h2>Version</h2>
+  <p>This site runs <strong>v{{ current }}</strong>.
+  {% if let Some(v) = newer %}<strong class="glow-text">v{{ v }} is available.</strong>
+    <a href="{{ notes_url }}" rel="noopener noreferrer">What is new</a>
+  {% else if !checked.is_empty() %}That is the newest version.{% endif %}</p>
+  {% if let Some(v) = newer %}{% if busy.is_none() %}
+  {% if service %}
+  <p>A snapshot of the whole site is saved first. It needs about {{ needed }}; {{ free }} is free.
+    If the new version does not start, the update is undone by itself.</p>
+  {% if !enough %}<p class="alert alert-error">There may not be enough free space on the server.</p>{% endif %}
+  <p class="actions"><a class="btn btn-primary glow" href="/admin/update/confirm/update/{{ v }}">Update now</a></p>
+  {% else %}
+  <p>On the server, run <code>scripts/update.sh apply</code>.</p>
+  {% endif %}
+  {% endif %}{% endif %}
+  {% if let Some(e) = check_error %}<p class="alert alert-error" role="alert">The last check did not work: {{ e }}.</p>{% endif %}
+  <form method="post" action="/admin/update/check" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" class="btn">Check for updates</button>
+  </form>
+  <p class="muted">{% if checked.is_empty() %}Not checked since the site started.{% else %}Last check: {{ checked }}.{% endif %}</p>
+  <form method="post" action="/admin/update/hourly" class="form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="checkbox"><input type="checkbox" name="hourly" value="1"{% if hourly %} checked{% endif %}> Check every hour</label>
+    <p class="muted">Asks GitHub for the newest version number. Nothing about this site is sent; GitHub sees the server's
+      IP address{% if hourly %}{% else %}. While this is off, only the button above asks{% endif %}.</p>
+    <button type="submit" class="btn">Save</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Snapshots</h2>
+  <p>A snapshot is the whole site as it was at one moment: database, stored files, incoming folder, settings and program.
+    One is saved before every update; the newest {% if host %}{{ keep }}{% else %}3{% endif %} are kept.</p>
+  {% if !service %}
+  <p class="alert alert-error">Updating and undoing from this page is not set up. On the server, run
+    <code>scripts/updater.sh install</code>, or use <code>scripts/update.sh</code> and <code>scripts/rollback.sh</code>.</p>
+  {% endif %}
+  {% if snapshots.is_empty() %}
+  <p class="muted">None yet.</p>
+  {% else %}
+  <div class="table-wrap"><table>
+    <thead><tr><th scope="col">Saved</th><th scope="col">Version</th><th scope="col">Why</th><th scope="col"></th></tr></thead>
+    <tbody>
+    {% for s in snapshots %}
+    <tr><td>{{ s.created }}</td><td>v{{ s.version }}</td><td>{{ s.kind }}</td>
+      <td>{% if service && busy.is_none() %}<a href="/admin/update/confirm/undo/{{ s.id }}">{% if last_update.as_deref() == Some(s.id.as_str()) %}Undo this update{% else %}Return to this{% endif %}</a>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+  {% if service && busy.is_none() %}<p class="actions"><a class="btn" href="/admin/update/confirm/snapshot/now">Back up now</a></p>{% endif %}
+  <p class="muted">Snapshots are on the same disk as the site. They help after a bad update, not after a broken disk: keep
+    backups elsewhere too (docs/BACKUP.md).</p>
+</section>
+{% endblock %}

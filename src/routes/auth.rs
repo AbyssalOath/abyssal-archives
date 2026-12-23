@@ -721,6 +721,65 @@ async fn usable_passkeys(
         .collect())
 }
 
+/// A fresh challenge for the user's passkeys (JSON), if there are any for this
+/// host. [`Factor::Passkey`] answers it.
+pub async fn passkey_prompt(
+    st: &AppState,
+    headers: &HeaderMap,
+    user_id: i64,
+    session: &str,
+) -> Result<Option<String>, AppError> {
+    let Some(rp) = passkeys::relying_party(st, headers) else {
+        return Ok(None);
+    };
+    let keys = usable_passkeys(st, user_id, &rp.id).await?;
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let (options, state) = rp.start_login(&keys)?;
+    st.passkey_challenges.put(session, Pending::Login(state));
+    Ok(Some(options))
+}
+
+/// Asks a signed-in user for the password and, if they have one, the second
+/// factor again, before something drastic. None = confirmed.
+pub async fn confirm_identity(
+    st: &AppState,
+    client: &ClientInfo,
+    headers: &HeaderMap,
+    user: &Actor,
+    password: &str,
+    factor: Factor,
+) -> Result<Option<&'static str>, AppError> {
+    const WRONG: &str = "Password or second factor is wrong.";
+    if !check_current_password(st, client, user.id, &user.username, password).await? {
+        return Ok(Some(WRONG));
+    }
+    if !st.config.security.totp_enabled || !queries::has_2fa(&st.db, user.id).await? {
+        return Ok(None);
+    }
+    let limiter = &st.second_factor_limiter;
+    if let Err(wait) = limiter.attempt(client.ip, &user.username) {
+        return Err(AppError::TooManyRequests(format!(
+            "Too many failed attempts. Try again in {} seconds.",
+            wait.as_secs().max(1)
+        )));
+    }
+    let ok = match &factor {
+        Factor::Code(code) => second_factor_ok(st, user.id, code).await?,
+        Factor::Passkey(answer) => {
+            passkey_ok(st, headers, &user.session_hash, user.id, answer).await?
+        }
+    };
+    if !ok {
+        let detail = lockout_note(limiter, client, &user.username, "wrong second factor");
+        audit::note_failed(st, user, "second-factor", "", Some(&detail)).await;
+        return Ok(Some(WRONG));
+    }
+    limiter.reset(client.ip, &user.username);
+    Ok(None)
+}
+
 /// The second-factor page, with a fresh passkey challenge if there is a
 /// passkey to ask for.
 async fn second_factor_page(
@@ -730,15 +789,7 @@ async fn second_factor_page(
     u: &SessionUser,
     error: Option<(StatusCode, String)>,
 ) -> Result<Response, AppError> {
-    let mut passkey = None;
-    if let Some(rp) = passkeys::relying_party(st, headers) {
-        let keys = usable_passkeys(st, u.user_id, &rp.id).await?;
-        if !keys.is_empty() {
-            let (options, state) = rp.start_login(&keys)?;
-            st.passkey_challenges.put(hash, Pending::Login(state));
-            passkey = Some(options);
-        }
-    }
+    let passkey = passkey_prompt(st, headers, u.user_id, hash).await?;
     let title = "Two-factor authentication";
     let (status, error) = match error {
         Some((status, msg)) => (status, Some(msg)),
@@ -805,7 +856,7 @@ async fn passkey_submit(
     check_second_factor(&st, &client, &headers, jar, &f.csrf, factor).await
 }
 
-enum Factor {
+pub enum Factor {
     Code(String),
     Passkey(String),
 }

@@ -2550,6 +2550,7 @@ async fn settings_save(
         torrent_dht_enabled: f.torrent_dht_enabled.is_some(),
         mirror_discovery_enabled: f.mirror_discovery_enabled.is_some(),
         federation_enabled: f.federation_enabled.is_some(),
+        update_check_hourly: st.site().update_check_hourly,
         gpg_public_key: f.gpg_public_key.trim().to_string(),
         registration_open: f.registration_open.is_some(),
         contact_email: f.contact_email.trim().to_string(),

@@ -179,4 +179,41 @@ async fn second_factor_guessing() {
         assert_eq!(r.status, expected, "attempt {n}");
     }
     assert!(queries::has_2fa(&db, ids[1]).await.unwrap());
+
+    // One database, so one after the other.
+    lockout_survives_a_restart().await;
+}
+
+/// Restarting the site must not give a guesser a fresh start.
+async fn lockout_survives_a_restart() {
+    let (state, dir) = test_state(&[]).await.unwrap();
+    let ip = "203.0.113.7".parse().unwrap();
+    for _ in 0..FREE_FAILURES {
+        state.login_limiter.attempt(ip, "alice").unwrap();
+    }
+    state.second_factor_limiter.attempt(ip, "alice").unwrap();
+    filehost::ratelimit::save(&state).await;
+
+    let env = test_env(dir.path(), &[]);
+    let config = || filehost::config::Config::from_lookup(|k| env.get(k).cloned()).unwrap();
+    let restarted = filehost::state::AppState::init(config()).await.unwrap();
+    let other = "198.51.100.7".parse().unwrap();
+    assert!(restarted.login_limiter.check(other, "alice").is_err());
+    assert!(restarted.login_limiter.check(ip, "bob").is_err());
+    assert!(restarted.login_limiter.check(other, "bob").is_ok());
+    assert!(restarted.second_factor_limiter.check(ip, "alice").is_ok());
+
+    // Signing in clears it for good.
+    restarted.login_limiter.reset(ip, "alice");
+    filehost::ratelimit::save(&restarted).await;
+    let again = filehost::state::AppState::init(config()).await.unwrap();
+    assert!(again.login_limiter.check(ip, "alice").is_ok());
+
+    // Neither the address nor the name is in the database.
+    let rows: Vec<(Vec<u8>,)> = sqlx::query_as("SELECT subject FROM sign_in_failures")
+        .fetch_all(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2, "the second-factor count is still there");
+    assert!(rows.iter().all(|r| r.0.len() == 32));
 }

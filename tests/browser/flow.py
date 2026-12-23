@@ -140,6 +140,22 @@ with sync_playwright() as p:
     page.click("button:has-text('Use a passkey')")
     page.wait_for_url(BASE + "/admin")
     expect(True, "signed in with the passkey")
+
+    # Something drastic asks for the password and the passkey again.
+    page.goto(BASE + "/admin/update")
+    expect(page.locator("a.version").inner_text().startswith("v"), "version shown next to the name")
+    if len(sys.argv) > 2:
+        page.screenshot(path=sys.argv[2] + "/update.png", full_page=True)
+    page.click("text=Undo this update")
+    page.wait_for_load_state()
+    if len(sys.argv) > 2:
+        page.screenshot(path=sys.argv[2] + "/undo.png", full_page=True)
+    page.click("text=Cancel")
+    page.click("text=Back up now")
+    page.fill("#p-password", PW)
+    page.click("button:has-text('Confirm with a passkey')")
+    page.wait_for_url(BASE + "/admin/update")
+    expect(page.is_visible("text=Asked the server"), "confirmed with the passkey")
     expect(not problems, f"no console or CSP errors {problems}")
 
     # Required for everyone: the member's open session is held at its 2FA page.

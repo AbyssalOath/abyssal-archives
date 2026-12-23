@@ -105,6 +105,9 @@ The bucket is not part of a backup.
   the real site's bucket. If the new machine takes over, enter the secret access key
   again at `/admin/storage` and turn uploads and serving back on.
 
+To undo an update, use a snapshot instead: [UPDATING.md](UPDATING.md). It also brings
+back the stored files, the settings and the old version.
+
 Lost `TOTP_ENCRYPTION_KEY` (or 2FA device and recovery codes)? On the server:
 `docker compose exec app /app/filehost admin reset-2fa`, then sign in with
 the password and set up 2FA again.
