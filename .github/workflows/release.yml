@@ -191,7 +191,12 @@ jobs:
           REF: ${{ steps.push.outputs.ref }}
         run: |
           cosign sign --yes "$REF"
-          cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$REF" > /dev/null
+          # ghcr.io can take a moment to show a new signature.
+          for wait in 5 10 20 40 0; do
+            cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$REF" > /dev/null && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
           cd dist
           for f in SHA256SUMS.txt SHA512SUMS.txt; do
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
