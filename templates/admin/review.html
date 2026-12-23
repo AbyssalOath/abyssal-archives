@@ -3,7 +3,7 @@
 <h1>Review</h1>
 {% if let Some(m) = flash %}<p class="alert alert-ok" role="status">{{ m }}</p>{% endif %}
 <p class="muted">Member projects and releases stay hidden until you publish them.
-  Review is {% if review_on %}<strong>on</strong>: every new or changed item lands here{% else %}<strong>off</strong>: members publish
+  Review is {% if review_on %}<strong>on</strong>: new projects, submitted releases and changes to them land here{% else %}<strong>off</strong>: members publish
   directly, only items from before stay here{% endif %} (<a href="/admin/settings">Settings</a>).</p>
 
 <section class="card">

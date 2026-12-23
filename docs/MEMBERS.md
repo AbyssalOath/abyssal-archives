@@ -66,11 +66,13 @@ the log ([PRIVACY](PRIVACY.md)).
 Settings → Member accounts → "Review member uploads before they are
 published". While on:
 
-- a member's new project or release starts **awaiting review** and is not
+- a member's new project starts **awaiting review**. A new release starts as a
+  **draft** and stays out of the review list until the member presses **Submit
+  for review** on its Files page. **Back to draft** takes it back. None of it is
   public (home page, project page, downloads, checksums and SHA256SUMS all
   answer 404);
-- a member's edit of a project or release, and every upload into a release,
-  sends it back to **awaiting review** (off the public site until approved
+- a member's edit of a project or release, and every upload into a release
+  (except a draft, which stays one), sends it back to **awaiting review** (off the public site until approved
   again). Deleting files does not;
 - in an upload of several files, each stored file does this on its own, so it
   also applies when a later file is refused and the upload ends with an
@@ -85,7 +87,8 @@ The admin can also unpublish anything at any time from the same Review box
 on the project edit page and the release files page, and the admin's own
 edits never change a review state.
 
-While off, members publish directly; an admin's "Do not publish" still
+While off, members publish directly (releases still start as drafts, with a
+**Publish** button); an admin's "Do not publish" still
 stands through the member's later edits until the admin publishes it.
 
 ## Limits and quota

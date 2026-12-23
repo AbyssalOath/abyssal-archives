@@ -83,6 +83,7 @@ tested) or **NOTE**. Every fix has tests (unit tests, `tests/security.rs`,
 | 70 | Auth | `src/ratelimit.rs`, `src/routes/auth.rs`, `src/routes/account.rs` | Medium | FIXED | A right password cleared the failure count, so whoever knew it could guess TOTP codes without a lockout. Second-factor attempts now have their own counter, cleared only by a right one and counted before the check, so parallel guesses count too (`tests/lockout.rs`) |
 | 71 | Auth | `src/routes/auth.rs` | Medium | FIXED | The database ignores accents, so `ádmin` reached `admin` past its lockout. Names that no account can have now match nothing, and failures count for the account found (`tests/security.rs`) |
 | 72 | Auth | `src/ratelimit.rs`, `src/routes/auth.rs` | High | FIXED | Failures were counted only after the slow password check, so simultaneous guesses all passed the lockout (60 of 60 checked, limit 5). Every attempt is now counted first and cleared if right, for signing in and for confirming the current password (`tests/burst.rs`) |
+| 73 | Access | `src/routes/public.rs`, `src/db/queries.rs` | Info | BY DESIGN | Old names of renamed projects and versions redirect. A hidden target answers 404, so the new name does not leak; a member cannot take a name that leads to someone else's project; names that were never public are not kept, so renaming cannot reserve them (`tests/drafts.rs`) |
 
 ## Not changed, by design
 

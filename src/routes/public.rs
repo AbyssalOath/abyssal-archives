@@ -8,13 +8,15 @@
 //! name (e.g. a separate download domain pointing at the same app).
 //!
 //! Only approved projects and releases exist here (member content awaiting
-//! review is 404 everywhere public: pages, downloads, checksums).
+//! review and drafts are 404 everywhere public: pages, downloads, checksums).
+//! Names from before a rename redirect ([`old_names`]).
 
 use askama::Template;
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use futures_util::StreamExt;
@@ -60,6 +62,79 @@ pub fn routes() -> Router<AppState> {
         .route("/healthz", get(healthz))
         .route("/static/style.css", get(stylesheet))
         .route("/static/passkeys.js", get(passkey_script))
+}
+
+/// Sends links with an old project or version name to the current one: one
+/// temporary redirect (names can be used again), and only when the page would
+/// be a 404 and its new place is public.
+pub async fn old_names(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let read = matches!(*req.method(), Method::GET | Method::HEAD);
+    let uri = req.uri().clone();
+    let resp = next.run(req).await;
+    if !read || resp.status() != StatusCode::NOT_FOUND {
+        return resp;
+    }
+    let to = match renamed_url(&st, uri.path()).await {
+        Ok(Some(to)) => to,
+        Ok(None) => return resp,
+        Err(e) => {
+            tracing::warn!(error = %e, "could not look up an old name");
+            return resp;
+        }
+    };
+    let Ok(to) = HeaderValue::from_str(&to) else {
+        return resp;
+    };
+    let mut resp = Response::new(Body::empty());
+    *resp.status_mut() = StatusCode::FOUND;
+    let h = resp.headers_mut();
+    h.insert(header::LOCATION, to);
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+/// The current path for `/p/<project>[/<version>[/<rest>]]` with old names in
+/// it; None if there is none or it is the same.
+async fn renamed_url(st: &AppState, path: &str) -> sqlx::Result<Option<String>> {
+    let Some(path) = path.strip_prefix("/p/") else {
+        return Ok(None);
+    };
+    let decode = |s: &str| {
+        percent_encoding::percent_decode_str(s)
+            .decode_utf8()
+            .ok()
+            .map(|s| s.into_owned())
+    };
+    // Split first: an encoded slash belongs to the name.
+    let mut parts = path.splitn(3, '/');
+    let (slug, version, rest) = (
+        parts.next().and_then(decode),
+        parts.next().map(decode),
+        parts.next(),
+    );
+    let (Some(slug), None | Some(Some(_))) = (slug, &version) else {
+        return Ok(None); // not UTF-8
+    };
+    let version = version.flatten();
+    // "latest" is not a version; it moves along with the project.
+    let named = version.as_deref().filter(|v| *v != "latest");
+    let Some((new_slug, new_version)) = queries::find_public_name(&st.db, &slug, named).await?
+    else {
+        return Ok(None);
+    };
+    if new_slug == slug && new_version.as_deref() == named {
+        return Ok(None);
+    }
+    let mut to = format!("/p/{}", encode_path_segment(&new_slug));
+    if let Some(v) = new_version.or(version) {
+        to.push('/');
+        to.push_str(&encode_path_segment(&v));
+    }
+    if let Some(rest) = rest {
+        to.push('/');
+        to.push_str(rest);
+    }
+    Ok(Some(to))
 }
 
 pub async fn not_found() -> AppError {

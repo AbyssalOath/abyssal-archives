@@ -40,17 +40,35 @@ recommended** on one file (for Sanctum, the `-secureboot.iso`). It is shown
 first with a "Recommended" badge, gets a big download button on the release
 page, and is what `/latest/download` serves.
 
-**While you prepare a new release**, the "latest" links keep working:
+**Renaming** a project (its slug) or a version keeps the old links working.
+Every URL above that uses an old name answers with one temporary redirect (302)
+to the current one, also after several renames. `curl` needs `-L` for it.
+
+- Only names that were public are kept, and only for renames made after this
+  feature was added.
+- While the project or release is hidden, its old links answer 404 and do not
+  reveal the new name.
+- An old name can be used again. The new project or release gets the links once
+  it is published. A member cannot take a name that leads to someone else's
+  project; an administrator can.
+- Direct links to an R2 copy stop working after a rename (see below). Links to
+  this site do not.
+
+**While you prepare a new release**, it is a draft: only its owner and the
+administrators see it. Add the files and notes, mark the recommended file, then
+press **Publish** on its Files page. The "latest" links keep working meanwhile,
+and also if you publish early:
 
 - `/latest`, the "Latest" badge and the home page skip a release without
-  files. It is still public and listed on the project page.
+  files. Once published, it is still listed on the project page.
 - `/latest/download` stays on the previous recommended file until you mark
   one in the new release. If you forget, visitors keep getting the older
   version; the release's Files page says so.
 - It answers 404 with an explanation when no published release has a
   recommended file, or for a moment while that file's hashes are recomputed.
 
-**Unpublishing** a release (Publishing box on its Files page) makes all of
+**Unpublishing** a release (**Back to draft** in the Publishing box on its Files
+page; **Unpublish** for a member's release) makes all of
 the URLs above answer 404 for it, but keeps every file; publishing it again
 brings the same URLs back. Releases and files that are published can only be
 deleted by typing their version or path, and every deletion is logged

@@ -1,1 +1,1 @@
-<span class="status status-{{ rs }}">{% if rs == "approved" %}published{% else if rs == "pending" %}awaiting review{% else %}not published{% endif %}</span>
+<span class="status status-{{ rs }}">{% if rs == "approved" %}published{% else if rs == "pending" %}awaiting review{% else if rs == "draft" %}draft{% else %}not published{% endif %}</span>

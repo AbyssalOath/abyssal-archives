@@ -7,6 +7,7 @@
 <section class="card">
   {% if let Some(e) = error %}<p class="alert alert-error" role="alert">{{ e }}</p>{% endif %}
   {% if resubmits %}<p class="muted">Saving sends the release to an administrator for review; it is hidden until approved.</p>{% endif %}
+  <p class="muted">If you change the version, public links with the old one redirect to the new one.</p>
   <form method="post" action="{{ base }}/releases/{{ id }}/edit" class="form">
     {% include "admin/_release_fields.html" %}
     <button type="submit" class="btn btn-primary glow">Save</button>

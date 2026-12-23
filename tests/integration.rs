@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::http::{StatusCode, header};
-use common::{Client, csrf_from, reset_db};
+use common::{Client, csrf_from, publish, reset_db};
 use filehost::config::Config;
 use filehost::state::AppState;
 use sha2::{Digest, Sha256, Sha512};
@@ -169,6 +169,7 @@ async fn full_flow() {
     assert!(!page.text().contains("half.iso.part"));
     pages.push(page.text());
 
+    publish(&mut c, &csrf, "/admin", release_id).await;
     let import_url = format!("/admin/releases/{release_id}/import");
     for bad in ["../secret", "/etc/passwd", ".hidden.iso", "half.iso.part"] {
         let r = c

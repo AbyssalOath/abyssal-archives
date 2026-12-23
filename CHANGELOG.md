@@ -6,6 +6,12 @@ Notable changes to this project, newest first.
 
 ### Added
 
+- New releases start as drafts that only their owner and administrators see. Add
+  the files and notes, then press Publish. Members submit a draft for review, so
+  unfinished releases no longer fill the review list. Published releases do not
+  change. This adds a database migration.
+- Links with the old name of a renamed project or version now redirect to the new
+  one. This works for renames made from now on.
 - Passkeys as a second factor (Bitwarden, Zoho Vault, phones, security keys and
   others), next to authenticator apps. You can use both, and they share the
   recovery codes. Needs `TOTP_ENABLED=true` and an https `PUBLIC_URL`. This adds

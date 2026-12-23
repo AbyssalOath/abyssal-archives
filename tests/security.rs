@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::{Client, Resp, csrf_from, test_app};
+use common::{Client, Resp, csrf_from, publish, test_app};
 use tower::ServiceExt;
 
 const PW: &str = "correct horse battery";
@@ -196,6 +196,7 @@ async fn defaults() {
         "/admin/projects/1/releases",
         "/admin/releases/1/edit",
         "/admin/releases/1/delete",
+        "/admin/releases/1/publish",
         "/admin/releases/1/import",
         "/admin/releases/1/signature",
         "/admin/files/1/mirror",
@@ -325,6 +326,7 @@ async fn defaults() {
         )
         .await;
     let files_url = r.location();
+    publish(&mut a, &csrf, "/admin", 1).await;
     let up = a
         .post_multipart(
             "/admin/releases/1/upload",

@@ -187,7 +187,7 @@ pub async fn reset_db(url: &str) {
         .expect("connect TEST_DATABASE_URL");
     sqlx::raw_sql(
         "SET FOREIGN_KEY_CHECKS = 0; \
-         DROP TABLE IF EXISTS user_passkeys, r2_deletions, r2_objects, audit_log, import_items, import_batches, limit_requests, user_recovery_codes, file_mirrors, files, releases, projects, sessions, users, site_settings, _sqlx_migrations; \
+         DROP TABLE IF EXISTS project_old_names, release_old_names, user_passkeys, r2_deletions, r2_objects, audit_log, import_items, import_batches, limit_requests, user_recovery_codes, file_mirrors, files, releases, projects, sessions, users, site_settings, _sqlx_migrations; \
          SET FOREIGN_KEY_CHECKS = 1;",
     )
     .execute(&pool)
@@ -254,4 +254,16 @@ pub async fn test_state(extra: &[(&str, String)]) -> Option<(AppState, tempfile:
     let env = test_env(dir.path(), extra);
     let config = Config::from_lookup(|k| env.get(k).cloned()).unwrap();
     Some((AppState::init(config).await.unwrap(), dir))
+}
+
+/// Publishes a draft release (members with review on: submits it).
+/// `base` is "/admin" or "/my".
+pub async fn publish(c: &mut Client, csrf: &str, base: &str, release: i64) {
+    let r = c
+        .post_form(
+            &format!("{base}/releases/{release}/publish"),
+            &[("csrf", csrf), ("action", "publish")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text());
 }

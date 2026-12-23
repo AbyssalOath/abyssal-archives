@@ -70,7 +70,10 @@ pub fn router(state: AppState) -> Router {
 
     // Layers wrap inside-out: the guards below error_pages get themed pages.
     let mut app = Router::new()
-        .merge(public::routes())
+        .merge(public::routes().layer(middleware::from_fn_with_state(
+            state.clone(),
+            public::old_names,
+        )))
         .merge(auth::routes())
         .merge(account::routes())
         .merge(admin::routes(&state.config))

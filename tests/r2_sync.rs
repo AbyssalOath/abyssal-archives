@@ -13,7 +13,7 @@ use axum::Router;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
-use common::{Client, Resp, csrf_from};
+use common::{Client, Resp, csrf_from, publish};
 use filehost::state::AppState;
 
 const PW: &str = "correct horse battery staple";
@@ -263,6 +263,7 @@ async fn sync_job(fake: FakeS3) {
         &[("csrf", &csrf), ("version", "v1")],
     )
     .await;
+    publish(&mut c, &csrf, "/admin", 1).await;
     let upload = "/admin/releases/1/upload";
     let r = c.post_multipart(upload, &csrf, "one.iso", b"one").await;
     assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.text());
@@ -440,6 +441,7 @@ async fn renames(c: &mut Client, anon: &mut Client, csrf: &str, state: &AppState
             .post_multipart(&format!("/admin/releases/{id}/upload"), csrf, "f.iso", data)
             .await;
         assert_eq!(r.status, StatusCode::SEE_OTHER);
+        publish(c, csrf, "/admin", id).await;
         releases.push(id);
     }
     let copies = |names: &[(&str, &str)]| -> Vec<(String, String)> {

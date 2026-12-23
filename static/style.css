@@ -188,7 +188,7 @@ main { flex: 1; padding-bottom: 2rem; }
 .status { font-size: 0.75rem; font-weight: 400; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 0 0.4em; margin-left: 0.4em; }
 .qr svg { width: 220px; height: 220px; display: block; }
 .recovery-codes { list-style: none; padding: 0; display: grid; gap: 0.4rem; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
-.status-rejected, .status-disabled, .status-denied { color: var(--fg-muted); border-style: dashed; }
+.status-draft, .status-rejected, .status-disabled, .status-denied { color: var(--fg-muted); border-style: dashed; }
 .status-pending { color: var(--accent); border-color: var(--accent); }
 .status-approved, .status-active { color: var(--ok); border-color: var(--ok); }
 .review-note { display: block; font-size: 0.9rem; color: var(--fg-muted); margin-top: 0.25rem; }

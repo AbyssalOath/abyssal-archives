@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use common::{Client, csrf_from, test_app};
+use common::{Client, csrf_from, publish, test_app};
 use sha2::{Digest, Sha256};
 
 const PW: &str = "correct horse battery staple";
@@ -32,7 +32,7 @@ async fn setup_admin(c: &mut Client) -> String {
     csrf_from(&c.get("/admin").await.text())
 }
 
-/// Creates project `slug` with release `version`; returns the release id.
+/// Creates project `slug` with published release `version`; returns the release id.
 async fn release(c: &mut Client, csrf: &str, slug: &str, version: &str) -> i64 {
     let r = c
         .post_form(
@@ -51,7 +51,9 @@ async fn release(c: &mut Client, csrf: &str, slug: &str, version: &str) -> i64 {
             ],
         )
         .await;
-    r.location().split('/').nth(3).unwrap().parse().unwrap()
+    let id = r.location().split('/').nth(3).unwrap().parse().unwrap();
+    publish(c, csrf, "/admin", id).await;
+    id
 }
 
 fn write(root: &Path, rel: &str, data: &[u8]) {
@@ -348,8 +350,9 @@ async fn release_features() {
         .fetch_one(&db)
         .await
         .unwrap();
+    publish(&mut c, &csrf, "/admin", next).await;
     let old_iso = "/p/sanctum/v0.1.0/sanctum-v0.1.0.iso";
-    // Created, still empty: everything keeps pointing at v0.1.0.
+    // Published while still empty: everything keeps pointing at v0.1.0.
     assert_eq!(
         anon.get("/p/sanctum/latest").await.location(),
         "/p/sanctum/v0.1.0"
@@ -446,6 +449,12 @@ async fn release_features() {
         &[("csrf", &csrf), ("version", "1.0")],
     )
     .await;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM releases WHERE project_id = ?")
+        .bind(fresh)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    publish(&mut c, &csrf, "/admin", id).await;
     assert_eq!(anon.get("/p/fresh/latest").await.location(), "/p/fresh/1.0");
     assert_eq!(
         anon.get("/p/fresh/latest/download").await.status,

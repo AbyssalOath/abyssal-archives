@@ -31,6 +31,8 @@ it any time from the admin settings page. (The code itself is called
   links (Archive.org, GitHub, other servers), and an optional, advanced
   self-seeding setup that runs qBittorrent only inside a VPN container.
 - Admin: projects, releases, files, site settings, users and a review queue.
+- New releases start as drafts: add files and notes, then press Publish. After a
+  rename, old links redirect to the new name.
 - Members (optional, see [docs/MEMBERS.md](docs/MEMBERS.md)): accounts created
   by the admin or requested at /register and approved; each member manages only
   their own projects, within an upload limit and storage quota, and (by
@@ -400,7 +402,7 @@ python3 tests/browser/flow.py http://localhost:8080   # real-browser flow (Playw
 ```
 
 The database tests (`tests/integration.rs`, `tests/security.rs`,
-`tests/members.rs`, `tests/releases.rs`, `tests/r2_sync.rs`) drive the full router against a real MariaDB. They
+`tests/members.rs`, `tests/releases.rs`, `tests/drafts.rs`, `tests/r2_sync.rs`) drive the full router against a real MariaDB. They
 **wipe the database they are given**, so use a dedicated one. Without
 `TEST_DATABASE_URL` they skip. Queries are runtime-checked
 (`sqlx::query`), so building never needs a database. Migrations in

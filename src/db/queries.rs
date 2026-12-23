@@ -2,7 +2,7 @@
 
 // Only fixed constants (column lists, LATEST_FIRST) are ever formatted into
 // SQL; all values are bound parameters.
-use sqlx::{AssertSqlSafe, MySqlExecutor, MySqlPool, Result};
+use sqlx::{AssertSqlSafe, MySqlConnection, MySqlExecutor, MySqlPool, Result};
 
 use super::models::*;
 
@@ -728,12 +728,16 @@ pub struct ProjectInput<'a> {
     pub description_md: &'a str,
 }
 
+/// Creates a project; None if the slug still leads visitors to someone
+/// else's renamed project. Administrators (`by_admin`) may take it over.
 pub async fn create_project(
     db: &MySqlPool,
     p: &ProjectInput<'_>,
     owner_id: i64,
+    by_admin: bool,
     review_status: &str,
-) -> Result<i64> {
+) -> Result<Option<i64>> {
+    let mut tx = db.begin().await?;
     let res = sqlx::query(
         "INSERT INTO projects (slug, name, summary, description_md, owner_id, review_status) \
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -744,23 +748,89 @@ pub async fn create_project(
     .bind(p.description_md)
     .bind(owner_id)
     .bind(review_status)
+    .execute(&mut *tx)
+    .await?;
+    let id = res.last_insert_id() as i64;
+    if !by_admin && slug_leads_elsewhere(&mut tx, p.slug, owner_id).await? {
+        return Ok(None); // rolled back
+    }
+    if review_status == review::APPROVED {
+        project_name_is_public(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(id))
+}
+
+/// Is `slug` an old name of a project that is not `owner_id`'s?
+async fn slug_leads_elsewhere(db: &mut MySqlConnection, slug: &str, owner_id: i64) -> Result<bool> {
+    // A locking read sees names saved by a rename that just finished.
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT p.id FROM project_old_names o JOIN projects p ON p.id = o.project_id \
+         WHERE o.slug = ? AND NOT (p.owner_id <=> ?) LOCK IN SHARE MODE",
+    )
+    .bind(slug)
+    .bind(owner_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(found.is_some())
+}
+
+/// The project is public under its current name: it is worth a redirect
+/// later, and old links to that name now belong to this project.
+async fn project_name_is_public(db: &mut MySqlConnection, id: i64) -> Result<()> {
+    sqlx::query("UPDATE projects SET name_was_public = 1 WHERE id = ?")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "DELETE o FROM project_old_names o JOIN projects p ON p.slug = o.slug WHERE p.id = ?",
+    )
+    .bind(id)
     .execute(db)
     .await?;
-    Ok(res.last_insert_id() as i64)
+    Ok(())
+}
+
+/// The same for a release within its project.
+async fn release_name_is_public(db: &mut MySqlConnection, id: i64) -> Result<()> {
+    sqlx::query("UPDATE releases SET name_was_public = 1 WHERE id = ?")
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "DELETE o FROM release_old_names o JOIN releases r \
+         ON r.project_id = o.project_id AND r.version = o.version WHERE r.id = ?",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Saves a project; `review` Some(status) also resets its review (a member
-/// edit going back for review).
+/// edit going back for review). A public name that changes keeps leading to
+/// the project. False if the new slug leads to someone else's project, which
+/// only administrators (`member` None) may take over.
 pub async fn update_project(
     db: &MySqlPool,
     id: i64,
     p: &ProjectInput<'_>,
     review: Option<&str>,
-) -> Result<()> {
+    member: Option<i64>,
+) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let (slug, status, was_public): (String, String, bool) = sqlx::query_as(
+        "SELECT slug, review_status, name_was_public FROM projects WHERE id = ? FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let renamed = slug != p.slug;
     sqlx::query(
         "UPDATE projects SET slug = ?, name = ?, summary = ?, description_md = ?, \
          review_status = COALESCE(?, review_status), \
-         review_note = IF(? IS NULL, review_note, NULL) WHERE id = ?",
+         review_note = IF(? IS NULL, review_note, NULL), \
+         name_was_public = IF(?, 0, name_was_public) WHERE id = ?",
     )
     .bind(p.slug)
     .bind(p.name)
@@ -768,10 +838,32 @@ pub async fn update_project(
     .bind(p.description_md)
     .bind(review)
     .bind(review)
+    .bind(renamed)
     .bind(id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    if renamed {
+        if let Some(owner) = member
+            && slug_leads_elsewhere(&mut tx, p.slug, owner).await?
+        {
+            return Ok(false); // rolled back
+        }
+        if was_public {
+            sqlx::query(
+                "INSERT INTO project_old_names (slug, project_id) VALUES (?, ?) \
+                 ON DUPLICATE KEY UPDATE project_id = VALUES(project_id)",
+            )
+            .bind(&slug)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if review.unwrap_or(&status) == review::APPROVED {
+            project_name_is_public(&mut tx, id).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn set_project_review(
@@ -780,13 +872,17 @@ pub async fn set_project_review(
     status: &str,
     note: Option<&str>,
 ) -> Result<()> {
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE projects SET review_status = ?, review_note = ? WHERE id = ?")
         .bind(status)
         .bind(note)
         .bind(id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    if status == review::APPROVED {
+        project_name_is_public(&mut tx, id).await?;
+    }
+    tx.commit().await
 }
 
 pub async fn delete_project(db: &MySqlPool, id: i64) -> Result<()> {
@@ -859,28 +955,29 @@ pub async fn get_release(db: &MySqlPool, id: i64) -> Result<Option<Release>> {
     .await
 }
 
+/// Creates a release as a draft.
 pub async fn create_release(
     db: &MySqlPool,
     project_id: i64,
     version: &str,
     notes_md: &str,
     released_at: time::Date,
-    review_status: &str,
 ) -> Result<i64> {
     let res = sqlx::query(
         "INSERT INTO releases (project_id, version, notes_md, released_at, review_status) \
-         VALUES (?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, 'draft')",
     )
     .bind(project_id)
     .bind(version)
     .bind(notes_md)
     .bind(released_at)
-    .bind(review_status)
     .execute(db)
     .await?;
     Ok(res.last_insert_id() as i64)
 }
 
+/// Saves a release; `review` as for [`update_project`], except that a draft
+/// stays a draft. A public version name that changes keeps leading here.
 pub async fn update_release(
     db: &MySqlPool,
     id: i64,
@@ -889,35 +986,127 @@ pub async fn update_release(
     released_at: time::Date,
     review: Option<&str>,
 ) -> Result<()> {
+    let mut tx = db.begin().await?;
+    let (project_id, old, status, was_public): (i64, String, String, bool) = sqlx::query_as(
+        "SELECT project_id, version, review_status, name_was_public FROM releases \
+         WHERE id = ? FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let review = review.filter(|_| status != review::DRAFT);
+    let renamed = old != version;
     sqlx::query(
         "UPDATE releases SET version = ?, notes_md = ?, released_at = ?, \
          review_status = COALESCE(?, review_status), \
-         review_note = IF(? IS NULL, review_note, NULL) WHERE id = ?",
+         review_note = IF(? IS NULL, review_note, NULL), \
+         name_was_public = IF(?, 0, name_was_public) WHERE id = ?",
     )
     .bind(version)
     .bind(notes_md)
     .bind(released_at)
     .bind(review)
     .bind(review)
+    .bind(renamed)
     .bind(id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    if renamed {
+        if was_public {
+            sqlx::query(
+                "INSERT INTO release_old_names (project_id, version, release_id) VALUES (?, ?, ?) \
+                 ON DUPLICATE KEY UPDATE release_id = VALUES(release_id)",
+            )
+            .bind(project_id)
+            .bind(&old)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if review.unwrap_or(&status) == review::APPROVED {
+            release_name_is_public(&mut tx, id).await?;
+        }
+    }
+    tx.commit().await
 }
 
 pub async fn set_release_review(
-    db: impl MySqlExecutor<'_>,
+    db: &MySqlPool,
     id: i64,
     status: &str,
     note: Option<&str>,
 ) -> Result<()> {
+    let mut tx = db.begin().await?;
     sqlx::query("UPDATE releases SET review_status = ?, review_note = ? WHERE id = ?")
         .bind(status)
         .bind(note)
         .bind(id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    if status == review::APPROVED {
+        release_name_is_public(&mut tx, id).await?;
+    }
+    tx.commit().await
+}
+
+/// Moves a release from one state to another (publishing, back to draft).
+/// False if it is no longer in `from`, e.g. an administrator just decided.
+pub async fn change_release_status(db: &MySqlPool, id: i64, from: &str, to: &str) -> Result<bool> {
+    let mut tx = db.begin().await?;
+    let res = sqlx::query(
+        "UPDATE releases SET review_status = ?, review_note = NULL \
+         WHERE id = ? AND review_status = ?",
+    )
+    .bind(to)
+    .bind(id)
+    .bind(from)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if to == review::APPROVED {
+        release_name_is_public(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Where a project (and version) is public now, by its current or an old
+/// name. None unless it is public, so hidden items never reveal a new name.
+pub async fn find_public_name(
+    db: &MySqlPool,
+    slug: &str,
+    version: Option<&str>,
+) -> Result<Option<(String, Option<String>)>> {
+    // Current names (0) before old ones (1).
+    let project: Option<(i64, String)> = sqlx::query_as(
+        "SELECT id, slug, 0 AS old FROM projects WHERE slug = ? AND review_status = 'approved' \
+         UNION ALL \
+         SELECT p.id, p.slug, 1 FROM project_old_names o JOIN projects p ON p.id = o.project_id \
+         WHERE o.slug = ? AND p.review_status = 'approved' ORDER BY old LIMIT 1",
+    )
+    .bind(slug)
+    .bind(slug)
+    .fetch_optional(db)
+    .await?;
+    let (Some((id, slug)), Some(version)) = (&project, version) else {
+        return Ok(project.map(|p| (p.1, None)));
+    };
+    let found: Option<String> = sqlx::query_scalar(
+        "SELECT version, 0 AS old FROM releases WHERE project_id = ? AND version = ? \
+         AND review_status = 'approved' \
+         UNION ALL \
+         SELECT r.version, 1 FROM release_old_names o JOIN releases r ON r.id = o.release_id \
+         WHERE o.project_id = ? AND o.version = ? AND r.review_status = 'approved' ORDER BY old LIMIT 1",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(id)
+    .bind(version)
+    .fetch_optional(db)
+    .await?;
+    Ok(found.map(|v| (slug.clone(), Some(v))))
 }
 
 /// The latest published release of a published project (see LATEST_FIRST).
@@ -1122,7 +1311,15 @@ pub async fn insert_file_for_review(
 ) -> Result<i64> {
     let mut tx = db.begin().await?;
     if let Some(status) = review {
-        set_release_review(&mut *tx, f.release_id, status, None).await?;
+        // A draft stays one: its owner has not submitted it yet.
+        sqlx::query(
+            "UPDATE releases SET review_status = ?, review_note = NULL \
+             WHERE id = ? AND review_status <> 'draft'",
+        )
+        .bind(status)
+        .bind(f.release_id)
+        .execute(&mut *tx)
+        .await?;
     }
     let id = insert_file_with(&mut *tx, f).await?;
     tx.commit().await?;

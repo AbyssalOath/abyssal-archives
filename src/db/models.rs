@@ -31,6 +31,8 @@ pub mod review {
     pub const APPROVED: &str = "approved";
     pub const PENDING: &str = "pending";
     pub const REJECTED: &str = "rejected";
+    /// Releases only: not finished, and not waiting for anyone.
+    pub const DRAFT: &str = "draft";
 }
 
 /// User account states.

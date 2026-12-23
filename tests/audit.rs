@@ -183,6 +183,7 @@ async fn events() {
         .fetch_one(&db)
         .await
         .unwrap();
+    assert_eq!(last(&db, "create-release").await.3, "draft");
     let files = format!("/my/releases/{rid}/files");
     let csrf = csrf_from(&alice.get(&files).await.text());
     let r = alice
@@ -211,6 +212,11 @@ async fn events() {
     let r = alice.get_with(&uri, "range", "bytes=1-2").await;
     assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(last(&db, "download-unpublished").await.3, "bytes=1-2");
+    let csrf = csrf_from(&alice.get(&files).await.text());
+    publish(&mut alice, &csrf, "/my", rid).await;
+    let (who, _, target, detail, _) = last(&db, "submit-release").await;
+    assert_eq!((who.as_str(), target.as_str()), ("alice", "tool2/v1"));
+    assert_eq!(detail, "was draft");
     for (what, id) in [("projects", pid), ("releases", rid)] {
         let uri = format!("/admin/{what}/{id}/review");
         post(

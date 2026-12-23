@@ -34,9 +34,10 @@
 <section class="card">
   <h2>New release</h2>
   {% if let Some(e) = error %}<p class="alert alert-error" role="alert">{{ e }}</p>{% endif %}
+  <p class="muted">It starts as a draft. You add files next and publish it when it is ready.</p>
   <form method="post" action="{{ base }}/projects/{{ project.id }}/releases" class="form">
     {% include "admin/_release_fields.html" %}
-    <button type="submit" class="btn btn-primary glow">Create release</button>
+    <button type="submit" class="btn btn-primary glow">Create draft</button>
   </form>
 </section>
 {% endblock %}

@@ -6,7 +6,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{Client, Resp, csrf_from, test_app};
+use common::{Client, Resp, csrf_from, publish, test_app};
 
 const PW: &str = "correct horse battery staple";
 
@@ -235,6 +235,14 @@ async fn members() {
         .fetch_one(&db)
         .await
         .unwrap();
+    // A draft stays out of the review queue until its owner submits it.
+    let files = alice.get(&files_url).await.text();
+    assert!(files.contains("status-draft") && files.contains("Submit for review"));
+    let queue = admin.get("/admin/review").await.text();
+    assert!(!queue.contains(&format!("/admin/releases/{release_id}/files")));
+    publish(&mut alice, &acsrf, "/my", release_id).await;
+    let queue = admin.get("/admin/review").await.text();
+    assert!(queue.contains(&format!("/admin/releases/{release_id}/files")));
     let files = alice.get(&files_url).await.text();
     assert!(files.contains("awaiting review"));
     assert!(!files.contains("incoming folder"), "no import for members");

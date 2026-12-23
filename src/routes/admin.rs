@@ -103,6 +103,10 @@ fn workspace_routes(prefix: &str, config: &Config) -> Router<AppState> {
         )
         .route(&format!("{prefix}/releases/{{id}}/files"), get(files_page))
         .route(
+            &format!("{prefix}/releases/{{id}}/publish"),
+            post(release_publish),
+        )
+        .route(
             &format!("{prefix}/releases/{{id}}/upload"),
             post(upload_files).layer(DefaultBodyLimit::max(upload_limit)),
         )
@@ -209,12 +213,8 @@ async fn file_target(st: &AppState, actor: &Actor, f: &FileRow) -> Result<String
 }
 
 /// An edit's changes, and whether it now waits for review.
-fn edit_detail(changes: &Changes, review: Option<&str>) -> String {
-    let suffix = if review.is_some() {
-        "; sent for review"
-    } else {
-        ""
-    };
+fn edit_detail(changes: &Changes, resubmitted: bool) -> String {
+    let suffix = if resubmitted { "; sent for review" } else { "" };
     format!("{}{suffix}", changes.summary())
 }
 
@@ -390,17 +390,25 @@ async fn project_create(
     let review = member_review(&st, &actor).unwrap_or(review::APPROVED);
     let error = match f.normalize() {
         Err(e) => e,
-        Ok(()) => match queries::create_project(&st.db, &f.input(), actor.id, review).await {
-            Ok(id) => {
-                note(&st, &actor, "create-project", &f.slug, Some(review)).await;
-                return Ok(
-                    Redirect::to(&format!("{}/projects/{id}/releases", actor.base()))
-                        .into_response(),
-                );
+        Ok(()) => {
+            match queries::create_project(&st.db, &f.input(), actor.id, actor.is_admin, review)
+                .await
+            {
+                Ok(Some(id)) => {
+                    note(&st, &actor, "create-project", &f.slug, Some(review)).await;
+                    return Ok(
+                        Redirect::to(&format!("{}/projects/{id}/releases", actor.base()))
+                            .into_response(),
+                    );
+                }
+                // An old name of someone else's project counts as taken.
+                Ok(None) => format!("The slug '{}' is already taken.", f.slug),
+                Err(e) if is_unique_violation(&e) => {
+                    format!("The slug '{}' is already taken.", f.slug)
+                }
+                Err(e) => return Err(e.into()),
             }
-            Err(e) if is_unique_violation(&e) => format!("The slug '{}' is already taken.", f.slug),
-            Err(e) => return Err(e.into()),
-        },
+        }
     };
     render_projects(&st, &actor, f, Some(error)).await
 }
@@ -471,17 +479,26 @@ async fn project_update(
     let review = member_review(&st, &actor);
     let error = match f.normalize() {
         Err(e) => e,
-        Ok(()) => match queries::update_project(&st.db, id, &f.input(), review).await {
-            Ok(()) => {
+        Ok(()) => match queries::update_project(
+            &st.db,
+            id,
+            &f.input(),
+            review,
+            (!actor.is_admin).then_some(actor.id),
+        )
+        .await
+        {
+            Ok(true) => {
                 let changes = Changes::default()
                     .value("slug", &p.slug, &f.slug)
                     .value("name", &p.name, &f.name)
                     .text("summary", &p.summary, &f.summary)
                     .text("description", &p.description_md, &f.description_md);
-                let detail = edit_detail(&changes, review);
+                let detail = edit_detail(&changes, review.is_some());
                 note(&st, &actor, "edit-project", &p.slug, Some(&detail)).await;
                 return Ok(Redirect::to(&format!("{}/projects", actor.base())).into_response());
             }
+            Ok(false) => format!("The slug '{}' is already taken.", f.slug),
             Err(e) if is_unique_violation(&e) => format!("The slug '{}' is already taken.", f.slug),
             Err(e) => return Err(e.into()),
         },
@@ -662,7 +679,6 @@ async fn release_create(
 ) -> Result<Response, AppError> {
     actor.verify_csrf(&f.csrf)?;
     let project = load_project(&st, &actor, project_id).await?;
-    let review = member_review(&st, &actor).unwrap_or(review::APPROVED);
     let error = match f.validate() {
         Err(e) => e,
         Ok(v) => match queries::create_release(
@@ -671,13 +687,12 @@ async fn release_create(
             &v.version,
             &f.notes_md,
             v.released_at,
-            review,
         )
         .await
         {
             Ok(id) => {
                 let target = format!("{}/{}", project.slug, v.version);
-                note(&st, &actor, "create-release", &target, Some(review)).await;
+                note(&st, &actor, "create-release", &target, Some("draft")).await;
                 return Ok(
                     Redirect::to(&format!("{}/releases/{id}/files", actor.base())).into_response(),
                 );
@@ -720,6 +735,7 @@ async fn release_edit_page(
     render(&ReleaseEditTemplate {
         typed_confirm: release_typed_confirm(&project, &r),
         l: st.layout(format!("Edit {} {}", project.name, r.version), Some(&actor)),
+        resubmits: member_review(&st, &actor).is_some() && r.review_status != review::DRAFT,
         project,
         id,
         form: ReleaseFields {
@@ -728,7 +744,6 @@ async fn release_edit_page(
             released_at: r.released_at.day_text(),
         },
         error: None,
-        resubmits: member_review(&st, &actor).is_some(),
     })
 }
 
@@ -741,6 +756,8 @@ async fn release_update(
     actor.verify_csrf(&f.csrf)?;
     let (project, old) = load_release(&st, &actor, id).await?;
     let review = member_review(&st, &actor);
+    // A draft just stays one.
+    let resubmits = review.is_some() && old.review_status != review::DRAFT;
     let error = match f.validate() {
         Err(e) => e,
         Ok(v) => match queries::update_release(
@@ -762,7 +779,7 @@ async fn release_update(
                         &v.released_at.day_text(),
                     )
                     .text("notes", &old.notes_md, &f.notes_md);
-                let detail = edit_detail(&changes, review);
+                let detail = edit_detail(&changes, resubmits);
                 let target = format!("{}/{}", project.slug, old.version);
                 note(&st, &actor, "edit-release", &target, Some(&detail)).await;
                 return Ok(Redirect::to(&format!(
@@ -783,7 +800,7 @@ async fn release_update(
         id,
         form: (&f).into(),
         error: Some(error),
-        resubmits: review.is_some(),
+        resubmits,
     })?;
     Ok((StatusCode::BAD_REQUEST, page).into_response())
 }
@@ -893,6 +910,11 @@ struct FilesTemplate {
     release: Release,
     /// Project and release are both approved (public).
     published: bool,
+    /// The project is the viewer's own (or has no owner): plain publish
+    /// buttons instead of a review.
+    own: bool,
+    /// Publishing sends the release to an administrator first.
+    needs_review: bool,
     /// Members: limits, usage and the review notice.
     usage: Option<MemberUsage>,
     tree: Vec<TreeRow<AdminFileView>>,
@@ -931,6 +953,9 @@ fn flash_text(code: Option<&str>) -> Option<&'static str> {
         "rehash-started" => "Recomputing hashes. This page refreshes until it finishes.",
         "uploaded" => "Upload complete.",
         "deleted" => "File deleted.",
+        "published" => "Published.",
+        "submitted" => "Submitted. An administrator will check it.",
+        "draft" => "This release is a draft now. Every file is kept.",
         "mirror-saved" => "Mirror URL saved.",
         "signature-saved" => "Signature saved; SHA256SUMS.asc is now served for this release.",
         "signature-removed" => "Signature removed.",
@@ -1117,6 +1142,8 @@ async fn render_files(
     };
     let page = render(&FilesTemplate {
         l,
+        own: project.owner_id.is_none_or(|o| o == actor.id),
+        needs_review: member_review(st, actor).is_some(),
         project,
         release,
         published,
@@ -1189,6 +1216,52 @@ async fn file_download(
         note(&st, &actor, "download-unpublished", &target, part).await;
     }
     Ok(resp)
+}
+
+#[derive(Deserialize)]
+struct PublishForm {
+    csrf: String,
+    /// "publish" or "draft".
+    action: String,
+}
+
+/// Publishes a draft, or turns a release back into one. For members,
+/// publishing means submitting while review is on; an administrator's "do not
+/// publish" can only be answered with a new review.
+async fn release_publish(
+    actor: Actor,
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Form(f): Form<PublishForm>,
+) -> Result<Response, AppError> {
+    actor.verify_csrf(&f.csrf)?;
+    let (project, release) = load_release(&st, &actor, id).await?;
+    let submit = member_review(&st, &actor).is_some();
+    let from = release.review_status.as_str();
+    let refused = !actor.is_admin && from == review::REJECTED;
+    let (to, action, msg) = match f.action.as_str() {
+        "publish" if from == review::APPROVED => return Ok(files_redirect(&actor, id, "")),
+        "publish" if submit && from == review::PENDING => {
+            return Ok(files_redirect(&actor, id, "submitted"));
+        }
+        "publish" if submit => (review::PENDING, "submit-release", "submitted"),
+        "publish" if !refused => (review::APPROVED, "publish-release", "published"),
+        "draft" if from == review::DRAFT => return Ok(files_redirect(&actor, id, "draft")),
+        "draft" if !refused => (review::DRAFT, "draft-release", "draft"),
+        "publish" | "draft" => {
+            let msg = "An administrator decided not to publish this release. Please ask them.";
+            return render_files(&st, &actor, id, None, Some(msg.into())).await;
+        }
+        _ => return Err(AppError::BadRequest("Unknown action.".into())),
+    };
+    if !queries::change_release_status(&st.db, id, from, to).await? {
+        let msg = "This release was just changed by someone else. Check it and try again.";
+        return render_files(&st, &actor, id, None, Some(msg.into())).await;
+    }
+    let target = format!("{}/{}", project.slug, release.version);
+    let detail = format!("was {from}");
+    audit(&st, &actor, action, &target, Some(&detail)).await;
+    Ok(files_redirect(&actor, id, msg))
 }
 
 /// Marks a ready file as the release's recommended download, or clears the

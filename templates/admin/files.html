@@ -17,16 +17,31 @@
 {% if published && !tree.is_empty() && release.recommended_file_id.is_none() %}<p class="muted">No recommended file: <code>/p/{{ project.slug }}/latest/download</code>
   serves the newest release that has one. Use <strong>Mark recommended</strong> below to switch it to this release.</p>{% endif %}
 {% include "admin/_usage.html" %}
-{% if l.is_admin() %}
 <section class="card">
   <h2>Publishing</h2>
+  {% if own %}
+  <p class="muted">{% if release.review_status == "approved" %}Published{% if !published %}, but hidden until the project is published too{% endif %}.
+      Turning it back into a draft hides it and its downloads but keeps every file.
+    {% else if release.review_status == "pending" && !l.is_admin() %}Waiting for an administrator to check it.
+    {% else if release.review_status == "draft" %}A draft: only {% if l.is_admin() %}administrators{% else %}you and the administrators{% endif %} can see it.
+      Add the files and notes, mark the recommended file, then {% if needs_review %}submit{% else %}publish{% endif %} it.
+    {% else %}Not published.{% endif %}</p>
+  <form method="post" action="{{ base }}/releases/{{ release.id }}/publish">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="actions">
+      {% if release.review_status != "approved" && !(needs_review && release.review_status == "pending") %}<button type="submit" name="action" value="publish" class="btn btn-primary glow">{% if needs_review %}Submit for review{% else %}Publish{% endif %}</button>{% endif %}
+      {% if release.review_status == "approved" || release.review_status == "pending" %}<button type="submit" name="action" value="draft" class="btn">Back to draft</button>{% endif %}
+    </p>
+  </form>
+  {% else %}
   <p class="muted">{% if published %}Published. Unpublishing hides the release (and its downloads) but keeps every file.
+    {% else if release.review_status == "draft" %}The owner is still working on this draft and has not submitted it.
     {% else %}Download and check the files, then publish this release.{% endif %}</p>
   {% let review_action = format!("/admin/releases/{}/review", self.release.id) %}
   {% let review_back = "files" %}
   {% include "admin/_review_form.html" %}
+  {% endif %}
 </section>
-{% endif %}
 
 {% if !batches.is_empty() %}
 <section class="card">
